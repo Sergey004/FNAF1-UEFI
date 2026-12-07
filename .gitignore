@@ -1,0 +1,19 @@
+# The build output.
+build/
+
+# The ESP contents and the firmware variable store.
+esp/
+
+# The original game's assets. They are supplied by the owner and must never
+# be committed.
+*.pak
+fnaf1.pak
+
+# The OpenCore audio driver, fetched by tools/fetch_audiodxe.sh.
+AudioDxe.efi
+
+# Editor and system files.
+*.o
+*.obj
+*.swp
+.DS_Store

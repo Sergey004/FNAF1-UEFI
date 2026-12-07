@@ -1,0 +1,65 @@
+NOTICE
+======
+
+This port is an independent reimplementation. It contains no assets of the
+original game, no code from the Xbox 360 XDK, no code from the Windows SDK
+and no code from the CTFAK project (ctfak-cpp). The reference project
+Sergey004/FNAF1-Recomp-proj is used read-only as the behavioural reference;
+none of its files are copied into this repository.
+
+The original game, Five Nights at Freddy's, is the property of Scott
+Cawthon and Scott Games. This repository contains no part of it.
+
+Dependencies
+------------
+
+EDK2
+    The UEFI headers and the BaseTools sources are taken from the edk2
+    project (https://github.com/tianocore/edk2), which is distributed under
+    the BSD-2-Clause-Patent licence.
+
+    Copyright (c) 2013 - 2018, Intel Corporation. All rights reserved.
+    Copyright (c) 2023 - 2024, Raptor Engineering, LLC. All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are
+    met:
+
+    1. Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+    2. Redistributions in binary form must reproduce the above copyright
+       notice, this list of conditions and the following disclaimer in the
+       documentation and/or other materials provided with the distribution.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+    IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+    TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+    PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+    HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+    TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+    PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+    LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+    NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+    SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+    Patents:
+    2. Any person making a written claim that the MdePkg contains
+       material that requires a license must include the text of the
+       license and the patent claim in the documentation.
+
+    The EDK2 tree is not committed into this repository; it is expected to
+    be present next to it.
+
+dr_libs
+    The MP3 and WAV decoders are the public domain dr_libs by
+    David Robinson (https://github.com/mackron/dr_libs). The licence is in
+    the header of each file.
+
+OpenCore
+    AudioDxe.efi is taken from the OpenCore project
+    (https://github.com/acidanthera/OpenCorePkg), which is distributed under
+    the BSD-3-Clause licence. The binary is not committed; it is fetched by
+    `tools/fetch_audiodxe.sh`.
+
+The licence of this repository itself is chosen by its owner.

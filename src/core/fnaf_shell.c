@@ -83,6 +83,8 @@ void fnaf_shell_run(fnaf_shell *shell, fnaf_game *game, fnaf_pak *pak) {
     fnaf_input_state input;
     uint64_t previous_us = fnaf_platform_time_us();
     uint64_t accumulator_us = 0u;
+    uint32_t frame_counter = 0u;
+    uint32_t frames_at_last_log = 0u;
 
     fnaf_textures_init(&textures, pak);
     fnaf_render_init(&render, &textures);
@@ -246,6 +248,23 @@ void fnaf_shell_run(fnaf_shell *shell, fnaf_game *game, fnaf_pak *pak) {
                 shell->frame_counter++;
                 fnaf_shell_advance(shell, game);
             }
+        }
+
+        frame_counter++;
+
+        /* The diagnostics: the screen, the game and the frame rate. */
+        if ((shell->frame_counter % 60) == 0 || (shell->frame_counter == 1)) {
+            char note[128];
+            uint32_t frames = frame_counter - frames_at_last_log;
+
+            frames_at_last_log = frame_counter;
+            fnaf_snprintf(note, sizeof(note),
+                          "SHELL: screen=%d game=%d tick=%d fps=%u mouse=%d,%d",
+                          (int)shell->screen, (int)fnaf_game_get_state(game),
+                          (int)shell->frame_counter, (unsigned)frames,
+                          mouse.present ? mouse.x : -1,
+                          mouse.present ? mouse.y : -1);
+            fnaf_platform_log(note);
         }
 
         /* Draw. */

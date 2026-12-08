@@ -15,8 +15,13 @@
 extern "C" {
 #endif
 
-/* How many decoded textures are kept at the same time. */
-#define FNAF_TEXTURE_CACHE_SIZE 8
+/*
+ * How many decoded textures are kept at the same time. The office view
+ * touches about a dozen of them (the panorama, the fan, the doors, the
+ * panels and the HUD), so a small cache would decode the panorama again
+ * every frame.
+ */
+#define FNAF_TEXTURE_CACHE_SIZE 24
 
 typedef struct {
     fnaf_image      image;

@@ -71,7 +71,7 @@ fi
 QEMU_ARGS=(
     -machine q35
     -m 2G
-    
+    -smp 4
     -device intel-iommu
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE"
     -drive "if=pflash,format=raw,file=$WORK_VARS"

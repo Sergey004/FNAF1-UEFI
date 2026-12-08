@@ -16,6 +16,7 @@
 #include "fnaf_uefi.h"
 #include <Protocol/GraphicsOutput.h>
 
+#include "../platform/platform.h"
 #include "fnaf_gop.h"
 #include "fnaf_log.h"
 #include "../../core/include/fnaf_libc.h"
@@ -51,6 +52,12 @@ typedef struct {
     uint8_t                      *scaled;
     uint32_t                      scaled_width;
     uint32_t                      scaled_height;
+
+    /* Precomputed x -> source x mapping table for scaled blits.
+     * Only used when content width != target width. */
+    uint32_t                     *scale_x_table;
+    uint32_t                     *scale_y_table;
+    uint32_t                      scale_table_width;
 } fnaf_gop_state;
 
 static fnaf_gop_state g_gop;
@@ -180,31 +187,42 @@ EFI_STATUS fnaf_gop_init(void) {
     }
 
     /* Prefer the current mode if it is usable, otherwise pick the largest
-     * resolution that is at least as large as the internal frame buffer. */
+     * resolution that is at least as large as the internal frame buffer.
+     * A native 1280x720 mode is preferred since it avoids any scaling. */
     mode = &gop->Mode->Info[gop->Mode->Mode];
+    best = gop->Mode->Mode;
+    best_score = 0u;
     if (mode != NULL && fnaf_mode_native_width(mode) >= 640u &&
         fnaf_mode_native_height(mode) >= 360u) {
+        /* Score current mode; prefer exact 1280x720 match. */
+        best_score = fnaf_mode_native_width(mode) * fnaf_mode_native_height(mode);
+        if ((fnaf_mode_native_width(mode) == 1280u) &&
+            (fnaf_mode_native_height(mode) == 720u)) {
+            best_score += 1000000u;   /* bonus for native match */
+        }
         best = gop->Mode->Mode;
-    } else {
-        for (index = 0u; index < gop->Mode->MaxMode; index++) {
-            EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *candidate = &gop->Mode->Info[index];
-            uint32_t width;
-            uint32_t height;
-            uint32_t score;
+    }
+    for (index = 0u; index < gop->Mode->MaxMode; index++) {
+        EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *candidate = &gop->Mode->Info[index];
+        uint32_t width;
+        uint32_t height;
+        uint32_t score;
 
-            if (candidate == NULL) {
-                continue;
-            }
-            width = fnaf_mode_native_width(candidate);
-            height = fnaf_mode_native_height(candidate);
-            if (width == 0u || height == 0u) {
-                continue;
-            }
-            score = width * height;
-            if (score > best_score) {
-                best_score = score;
-                best = index;
-            }
+        if (candidate == NULL) {
+            continue;
+        }
+        width = fnaf_mode_native_width(candidate);
+        height = fnaf_mode_native_height(candidate);
+        if (width == 0u || height == 0u) {
+            continue;
+        }
+        score = width * height;
+        if ((width == 1280u) && (height == 720u)) {
+            score += 1000000u;   /* bonus for native match */
+        }
+        if (score > best_score) {
+            best_score = score;
+            best = index;
         }
     }
 
@@ -255,6 +273,33 @@ EFI_STATUS fnaf_gop_init(void) {
         return EFI_OUT_OF_RESOURCES;
     }
 
+    /* Precompute scale tables only if scaling is needed (width != height). */
+    g_gop.scale_table_width = 0u;
+    g_gop.scale_x_table = NULL;
+    g_gop.scale_y_table = NULL;
+    if ((g_gop.width != 1280u) || (g_gop.height != 720u)) {
+        g_gop.scale_table_width = 1280u;
+        g_gop.scale_x_table = (uint32_t *)fnaf_uefi_alloc((size_t)1280u * sizeof(uint32_t), 4u);
+        g_gop.scale_y_table = (uint32_t *)fnaf_uefi_alloc((size_t)720u * sizeof(uint32_t), 4u);
+        if ((g_gop.scale_x_table != NULL) && (g_gop.scale_y_table != NULL)) {
+            for (uint32_t x = 0u; x < 1280u; x++) {
+                g_gop.scale_x_table[x] = (x * g_gop.width) / 1280u;
+            }
+            for (uint32_t y = 0u; y < 720u; y++) {
+                g_gop.scale_y_table[y] = (y * g_gop.height) / 720u;
+            }
+            fnaf_log_printf("GOP: scaling %ux%u -> %ux%u with precomputed table",
+                            (unsigned)1280u, (unsigned)720u,
+                            (unsigned)g_gop.width, (unsigned)g_gop.height);
+        } else {
+            fnaf_log_write("GOP: cannot allocate scaling table");
+            fnaf_free(g_gop.scale_x_table, 0u);
+            fnaf_free(g_gop.scale_y_table, 0u);
+            g_gop.scale_x_table = NULL;
+            g_gop.scale_y_table = NULL;
+        }
+    }
+
     g_gop.bars_width = 0u;
     g_gop.bars_height = 0u;
 
@@ -265,6 +310,12 @@ void fnaf_gop_shutdown(void) {
     if (g_gop.gop != NULL && g_gop.have_saved_mode) {
         g_gop.gop->SetMode(g_gop.gop, g_gop.saved_mode_index);
     }
+    fnaf_platform_free(g_gop.scaled);
+    g_gop.scaled = NULL;
+    fnaf_platform_free(g_gop.scale_x_table);
+    g_gop.scale_x_table = NULL;
+    fnaf_platform_free(g_gop.scale_y_table);
+    g_gop.scale_y_table = NULL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -364,39 +415,70 @@ void fnaf_gop_present(const uint8_t *framebuffer, uint32_t width, uint32_t heigh
         g_gop.bars_height = content_height;
     }
 
-    /* Scale the image into the content area. */
+    /* Fast path: no scaling needed, copy directly row by row.
+     * This is the common case when the GOP mode is exactly 1280x720. */
     if ((content_width == width) && (content_height == height)) {
-        uint32_t y;
-        for (y = 0u; y < content_height; y++) {
-            fnaf_scale_bgra(framebuffer + (size_t)y * width * 4u, width, 1u,
-                            target + (size_t)(y + offset_y) * g_gop.width + offset_x,
-                            width, 1u);
-        }
-    } else {
-        /* Scale into a temporary row-major buffer, then copy into place. */
-        static EFI_GRAPHICS_OUTPUT_BLT_PIXEL *scaled_pixels;
-        static uint32_t                         scaled_pixels_size;
-
-        {
-            uint32_t needed = content_width * content_height;
-            if (scaled_pixels_size < needed) {
-                EFI_GRAPHICS_OUTPUT_BLT_PIXEL *fresh =
-                    (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)fnaf_uefi_alloc((size_t)needed * sizeof(*fresh), 64u);
-                if (fresh == NULL) {
-                    fnaf_log_write("GOP: cannot allocate the scaling buffer");
-                    return;
-                }
-                scaled_pixels = fresh;
-                scaled_pixels_size = needed;
+        for (uint32_t y = 0u; y < content_height; y++) {
+            const uint8_t *src_row = framebuffer + (size_t)y * width * 4u;
+            EFI_GRAPHICS_OUTPUT_BLT_PIXEL *dst_row = target +
+                ((size_t)(y + offset_y) * g_gop.width + offset_x);
+            for (uint32_t x = 0u; x < content_width; x++) {
+                const uint8_t *p = src_row + (size_t)x * 4u;
+                dst_row[x].Blue = p[0];
+                dst_row[x].Green = p[1];
+                dst_row[x].Red = p[2];
+                dst_row[x].Reserved = 0xFFu;
             }
         }
-        fnaf_scale_bgra(framebuffer, width, height, scaled_pixels, content_width, content_height);
-        {
-            uint32_t y;
-            for (y = 0u; y < content_height; y++) {
-                fnaf_memcpy(target + (size_t)(y + offset_y) * g_gop.width + offset_x,
-                       scaled_pixels + (size_t)y * content_width,
-                       (size_t)content_width * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+    } else if ((g_gop.scale_x_table != NULL) && (g_gop.scale_y_table != NULL)) {
+        /* Scaling with precomputed table: no per-pixel division. */
+        for (uint32_t y = 0u; y < content_height; y++) {
+            uint32_t sy = g_gop.scale_y_table[y];
+            const uint8_t *src_row = framebuffer + (size_t)sy * width * 4u;
+            EFI_GRAPHICS_OUTPUT_BLT_PIXEL *dst_row = target +
+                ((size_t)(y + offset_y) * g_gop.width + offset_x);
+            for (uint32_t x = 0u; x < content_width; x++) {
+                uint32_t sx = g_gop.scale_x_table[x];
+                const uint8_t *p = src_row + (size_t)sx * 4u;
+                dst_row[x].Blue = p[0];
+                dst_row[x].Green = p[1];
+                dst_row[x].Red = p[2];
+                dst_row[x].Reserved = 0xFFu;
+            }
+        }
+    } else {
+        /* Fallback: use fnaf_scale_bgra with per-pixel division. */
+        if ((content_width == width) && (content_height == height)) {
+            for (uint32_t y = 0u; y < content_height; y++) {
+                fnaf_scale_bgra(framebuffer + (size_t)y * width * 4u, width, 1u,
+                                target + (size_t)(y + offset_y) * g_gop.width + offset_x,
+                                width, 1u);
+            }
+        } else {
+            static EFI_GRAPHICS_OUTPUT_BLT_PIXEL *scaled_pixels;
+            static uint32_t                         scaled_pixels_size;
+
+            {
+                uint32_t needed = content_width * content_height;
+                if (scaled_pixels_size < needed) {
+                    EFI_GRAPHICS_OUTPUT_BLT_PIXEL *fresh =
+                        (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)fnaf_uefi_alloc((size_t)needed * sizeof(*fresh), 64u);
+                    if (fresh == NULL) {
+                        fnaf_log_write("GOP: cannot allocate the scaling buffer");
+                        return;
+                    }
+                    scaled_pixels = fresh;
+                    scaled_pixels_size = needed;
+                }
+            }
+            fnaf_scale_bgra(framebuffer, width, height, scaled_pixels, content_width, content_height);
+            {
+                uint32_t y;
+                for (y = 0u; y < content_height; y++) {
+                    fnaf_memcpy(target + (size_t)(y + offset_y) * g_gop.width + offset_x,
+                           scaled_pixels + (size_t)y * content_width,
+                           (size_t)content_width * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+                }
             }
         }
     }

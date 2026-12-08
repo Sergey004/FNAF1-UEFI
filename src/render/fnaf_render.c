@@ -91,6 +91,10 @@ uint32_t fnaf_timing_decoder_calls(void) {
     return g_decoder_calls_frame;
 }
 
+void fnaf_timing_decoder_calls_inc(void) {
+    g_decoder_calls_frame++;
+}
+
 void fnaf_timing_decoder_frame_end(void) {
     g_decoder_calls_frame = 0;
 }

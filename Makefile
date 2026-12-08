@@ -50,6 +50,7 @@ UEFI_CFLAGS  := --target=$(TARGET) $(COMMON_CFLAGS) -Wno-microsoft-include -Wno-
 		-fshort-wchar -fno-stack-protector -mno-red-zone \
 		-fno-builtin -fno-asynchronous-unwind-tables \
 		-fno-unwind-tables -fomit-frame-pointer \
+		-mno-avx \
 		-O2 -g0 -I$(EDK2_INCLUDE) -I$(EDK2_INCLUDE)/X64 \
 		-I$(EDK2_INCLUDE)/IndustryStandard -I$(EDK2_INCLUDE)/Protocol \
 		-I$(EDK2_INCLUDE)/Guid -I$(EDK2_INCLUDE)/Library \
@@ -57,7 +58,7 @@ UEFI_CFLAGS  := --target=$(TARGET) $(COMMON_CFLAGS) -Wno-microsoft-include -Wno-
 		-Isrc/render/include -Isrc/gfx/include -Isrc/audio/include \
 		$(RENDER_DEFINE)
 
-HOST_CFLAGS  := $(COMMON_CFLAGS) -O2 -g -Isrc/platform -Isrc/platform/include \
+HOST_CFLAGS  := $(COMMON_CFLAGS) -O2 -g -mno-avx -Isrc/platform -Isrc/platform/include \
                 -Isrc/core/include -Isrc/render/include -Isrc/gfx/include \
                 -Isrc/audio/include \
 		$(RENDER_DEFINE)

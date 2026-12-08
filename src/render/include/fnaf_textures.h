@@ -27,6 +27,7 @@ typedef struct {
     fnaf_image      image;
     const fnaf_pak_texture *entry;
     int             valid;
+    int             pinned;   /* Stage 3a step 9: never evict pinned textures */
 } fnaf_texture_slot;
 
 typedef struct {
@@ -34,6 +35,9 @@ typedef struct {
     fnaf_texture_slot slots[FNAF_TEXTURE_CACHE_SIZE];
     uint32_t       next_slot;
 } fnaf_texture_cache;
+
+/* Pin a texture so it is never evicted from the cache. Returns 0 on success. */
+int fnaf_textures_pin(fnaf_texture_cache *cache, const char *name);
 
 /* Set the cache up. Returns 0 on success. */
 int fnaf_textures_init(fnaf_texture_cache *cache, fnaf_pak *pak);

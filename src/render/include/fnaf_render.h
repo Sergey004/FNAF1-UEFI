@@ -115,6 +115,7 @@ void fnaf_timing_log(void);
 
 /* Number of texture decoder calls in the current frame (should be 0). */
 uint32_t fnaf_timing_decoder_calls(void);
+void fnaf_timing_decoder_calls_inc(void);
 void fnaf_timing_decoder_frame_end(void);
 
 #ifdef __cplusplus

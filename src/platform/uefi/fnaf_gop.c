@@ -58,6 +58,11 @@ typedef struct {
     uint32_t                     *scale_x_table;
     uint32_t                     *scale_y_table;
     uint32_t                      scale_table_width;
+
+    /* Dirty row tracking for delta Blt (Stage 3a step 10). */
+    int                           dirty_active;
+    uint32_t                      dirty_row_min;
+    uint32_t                      dirty_row_max;
 } fnaf_gop_state;
 
 static fnaf_gop_state g_gop;
@@ -273,7 +278,6 @@ EFI_STATUS fnaf_gop_init(void) {
         return EFI_OUT_OF_RESOURCES;
     }
 
-    /* Precompute scale tables only if scaling is needed (width != height). */
     g_gop.scale_table_width = 0u;
     g_gop.scale_x_table = NULL;
     g_gop.scale_y_table = NULL;

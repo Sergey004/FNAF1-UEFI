@@ -84,6 +84,7 @@ QEMU_ARGS=(
     -device usb-tablet
     -device intel-hda
     -device hda-output
+    ##-device virtio-gpu-pci
 )
 
 if [ "$HEADLESS" -eq 1 ]; then

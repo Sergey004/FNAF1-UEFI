@@ -18,6 +18,7 @@
 #include "fnaf_log.h"
 #include "../../core/include/fnaf_libc.h"
 #include "fnaf_mem.h"
+#include "../../render/include/fnaf_render.h"
 
 #include <stdint.h>
 
@@ -291,7 +292,7 @@ void fnaf_gop_present(const uint8_t *framebuffer, uint32_t width, uint32_t heigh
     uint32_t                       content_height;
     uint32_t                       offset_x;
     uint32_t                       offset_y;
-    EFI_GRAPHICS_OUTPUT_BLT_PIXEL *target;
+    uint64_t                       tsc_start;
 
     if (gop == NULL || framebuffer == NULL) {
         return;
@@ -317,33 +318,26 @@ void fnaf_gop_present(const uint8_t *framebuffer, uint32_t width, uint32_t heigh
     offset_x = (g_gop.width - content_width) / 2u;
     offset_y = (g_gop.height - content_height) / 2u;
 
-    target = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)g_gop.scaled;
+    tsc_start = fnaf_platform_tsc();
 
-    /* Fill the bars only when the geometry changed. */
-    if ((content_width != g_gop.bars_width) || (content_height != g_gop.bars_height)) {
-        fnaf_fill_bars(target, g_gop.width, g_gop.height, content_width, content_height);
-        g_gop.bars_width = content_width;
-        g_gop.bars_height = content_height;
-    }
-
-    /* Fast path: 1280x720 source into a 1280x720 display - copy directly,
-     * no scaling, no division per pixel. */
+    /* Fast path: 1280x720 source into a 1280x720 display - Blt directly
+     * from the render target, no intermediate copy. */
     if ((width == 1280u) && (height == 720u) &&
         (g_gop.width == 1280u) && (g_gop.height == 720u)) {
-        for (uint32_t y = 0u; y < 720u; y++) {
-            const uint8_t *src_row = framebuffer + (size_t)y * width * 4u;
-            EFI_GRAPHICS_OUTPUT_BLT_PIXEL *dst_row = target +
-                (size_t)(y + offset_y) * g_gop.width + offset_x;
-            for (uint32_t x = 0u; x < 1280u; x++) {
-                const uint8_t *p = src_row + (size_t)x * 4u;
-                dst_row[x].Blue = p[0];
-                dst_row[x].Green = p[1];
-                dst_row[x].Red = p[2];
-                dst_row[x].Reserved = 0xFFu;
-            }
-        }
+        gop->Blt(gop, (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)framebuffer,
+                 EfiBltBufferToVideo, 0, 0, offset_x, offset_y,
+                 content_width, content_height, 0);
     } else {
-        /* General case: scale via precomputed table or per-pixel division. */
+        /* General case: scale into scratch buffer, nearest neighbour. */
+        EFI_GRAPHICS_OUTPUT_BLT_PIXEL *target = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)g_gop.scaled;
+
+        /* Fill the bars only when the geometry changed. */
+        if ((content_width != g_gop.bars_width) || (content_height != g_gop.bars_height)) {
+            fnaf_fill_bars(target, g_gop.width, g_gop.height, content_width, content_height);
+            g_gop.bars_width = content_width;
+            g_gop.bars_height = content_height;
+        }
+
         for (uint32_t y = 0u; y < content_height; y++) {
             uint32_t sy = (y * g_gop.height) / content_height;
             const uint8_t *src_row = framebuffer + (size_t)sy * width * 4u;
@@ -358,8 +352,10 @@ void fnaf_gop_present(const uint8_t *framebuffer, uint32_t width, uint32_t heigh
                 dst_row[x].Reserved = 0xFFu;
             }
         }
+
+        gop->Blt(gop, target, EfiBltBufferToVideo, 0, 0, offset_x, offset_y,
+                 content_width, content_height, 0);
     }
 
-    gop->Blt(gop, target, EfiBltBufferToVideo, 0, 0, offset_x, offset_y,
-             content_width, content_height, 0);
+    fnaf_timing_record(FNAF_TIMING_PRESENT, fnaf_platform_tsc() - tsc_start);
 }

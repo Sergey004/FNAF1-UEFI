@@ -298,10 +298,76 @@ void fnaf_gfx_fill_rect_scalar(fnaf_image *dst, int32_t x, int32_t y,
     }
 }
 
+#if !FNAF_RENDER_SCALAR
+#include <emmintrin.h>
+
+void fnaf_gfx_fill_rect_opt(fnaf_image *dst, int32_t x, int32_t y,
+                         uint32_t width, uint32_t height, fnaf_color color) {
+    uint32_t row;
+    int32_t  start_x = (x < 0) ? 0 : x;
+    int32_t  start_y = (y < 0) ? 0 : y;
+    int32_t  end_x = (int32_t)(x + width);
+    int32_t  end_y = (int32_t)(y + height);
+
+    if (dst == NULL) {
+        return;
+    }
+    if (end_x > (int32_t)dst->width) {
+        end_x = (int32_t)dst->width;
+    }
+    if (end_y > (int32_t)dst->height) {
+        end_y = (int32_t)dst->height;
+    }
+    if ((end_x <= start_x) || (end_y <= start_y)) {
+        return;
+    }
+
+    /* Pack BGRA32 color and replicate across all 4 dwords of a vector. */
+    uint32_t packed = (uint32_t)color.b |
+                      ((uint32_t)color.g << 8) |
+                      ((uint32_t)color.r << 16) |
+                      ((uint32_t)color.a << 24);
+    __m128i vec = _mm_set1_epi32((int32_t)packed);
+
+    for (row = (uint32_t)start_y; row < (uint32_t)end_y; row++) {
+        uint8_t *target = dst->pixels + (size_t)row * dst->stride +
+                          (size_t)start_x * 4u;
+        uint32_t col = (uint32_t)start_x;
+
+        /* Store 4 pixels (16 bytes) at a time. */
+        while ((int32_t)(col + 4) <= end_x) {
+            __m128i store_buf = vec;
+            fnaf_memcpy(target + (size_t)col * 4u, &store_buf, 16u);
+            col += 4u;
+        }
+        /* Remainder: scalar per-pixel. */
+        while (col < (uint32_t)end_x) {
+            target[col * 4u + 0] = color.b;
+            target[col * 4u + 1] = color.g;
+            target[col * 4u + 2] = color.r;
+            target[col * 4u + 3] = color.a;
+            col++;
+        }
+    }
+}
+#endif /* !FNAF_RENDER_SCALAR */
+
+/* Scalar reference implementation (when SSE2 disabled). */
+#if FNAF_RENDER_SCALAR
+void fnaf_gfx_fill_rect_opt(fnaf_image *dst, int32_t x, int32_t y,
+                         uint32_t width, uint32_t height, fnaf_color color) {
+    fnaf_gfx_fill_rect_scalar(dst, x, y, width, height, color);
+}
+#endif /* FNAF_RENDER_SCALAR */
+
 /* Dispatch wrapper for fnaf_gfx_fill_rect. */
 void fnaf_gfx_fill_rect(fnaf_image *dst, int32_t x, int32_t y,
                         uint32_t width, uint32_t height, fnaf_color color) {
+#if FNAF_RENDER_SCALAR
     fnaf_gfx_fill_rect_scalar(dst, x, y, width, height, color);
+#else
+    fnaf_gfx_fill_rect_opt(dst, x, y, width, height, color);
+#endif /* FNAF_RENDER_SCALAR */
 }
 
 void fnaf_gfx_clear(fnaf_image *dst, fnaf_color color) {

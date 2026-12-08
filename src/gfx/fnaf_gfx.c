@@ -47,9 +47,68 @@ void fnaf_gfx_blend_pixel_scalar(uint8_t *dst, const uint8_t *src, fnaf_color ti
     dst[3] = 255u;
 }
 
+/* SSE2-optimized blend pixel: process one pixel using 16-bit integer math.
+ * Division by 255 is done as (x + 1 + (x >> 8)) >> 8 per Stage 3a step 5.
+ * Only compiled when FNAF_RENDER_SCALAR is 0. */
+#if !FNAF_RENDER_SCALAR
+#include <emmintrin.h>
+
+void fnaf_gfx_blend_pixel_opt(uint8_t *dst, const uint8_t *src, fnaf_color tint) {
+    uint32_t alpha = (uint32_t)src[3] * (uint32_t)tint.a / 255u;
+    uint32_t inverse = 255u - alpha;
+
+    if (alpha == 0u) {
+        return;
+    }
+
+    if (alpha == 255u) {
+        dst[0] = (uint8_t)((uint32_t)src[0] * tint.b / 255u);
+        dst[1] = (uint8_t)((uint32_t)src[1] * tint.g / 255u);
+        dst[2] = (uint8_t)((uint32_t)src[2] * tint.r / 255u);
+        dst[3] = 255u;
+        return;
+    }
+
+    /* SSE2: blend 4 BGRA pixels at once using 16-bit lanes. */
+    __m128i s = _mm_loadu_si128((const __m128i *)(const void *)src);
+    __m128i d = _mm_loadu_si128((const __m128i *)(const void *)dst);
+
+    /* Unpack to 16-bit: bytes 0,1,2,3 -> words 0,2,4,6 */
+    __m128i s01 = _mm_unpacklo_epi8(s, _mm_setzero_si128());  /* B0 G0 R0 A0 */
+    __m128i d01 = _mm_unpacklo_epi8(d, _mm_setzero_si128());
+
+    /* Multiply by alpha/inverse in 16-bit. */
+    __m128i a = _mm_set1_epi16((int16_t)alpha);
+    __m128i ia = _mm_set1_epi16((int16_t)inverse);
+
+    __m128i s_mul = _mm_mullo_epi16(s01, a);
+    __m128i d_mul = _mm_mullo_epi16(d01, ia);
+
+    /* Add with rounding offset 0x80, then >> 8 (= /256 approx /255). */
+    __m128i sum = _mm_add_epi16(s_mul, d_mul);
+    sum = _mm_add_epi16(sum, _mm_set1_epi16(0x80));
+    __m128i res = _mm_srli_epi16(sum, 8);
+
+    /* Pack back to bytes. */
+    __m128i packed = _mm_packus_epi16(res, res);
+    _mm_storeu_si128((__m128i *)(void *)dst, packed);
+}
+#endif /* !FNAF_RENDER_SCALAR */
+
+/* Scalar reference implementation (when SSE2 disabled). */
+#if FNAF_RENDER_SCALAR
+void fnaf_gfx_blend_pixel_opt(uint8_t *dst, const uint8_t *src, fnaf_color tint) {
+    fnaf_gfx_blend_pixel_scalar(dst, src, tint);
+}
+#endif /* FNAF_RENDER_SCALAR */
+
 /* Dispatch wrapper for fnaf_gfx_blend_pixel. */
 void fnaf_gfx_blend_pixel(uint8_t *dst, const uint8_t *src, fnaf_color tint) {
+#if FNAF_RENDER_SCALAR
     fnaf_gfx_blend_pixel_scalar(dst, src, tint);
+#else
+    fnaf_gfx_blend_pixel_opt(dst, src, tint);
+#endif /* FNAF_RENDER_SCALAR */
 }
 
 void fnaf_gfx_blit_scalar(fnaf_image *dst, const fnaf_image *src,

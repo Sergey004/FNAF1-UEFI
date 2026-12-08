@@ -24,80 +24,6 @@
 #include "include/fnaf_hotspots.h"
 
 #include "../../core/include/fnaf_libc.h"
-#include "../platform/platform.h"
-
-#include <emmintrin.h>
-
-/* ------------------------------------------------------------------ */
-/* Per-frame timing instrumentation                                   */
-/* ------------------------------------------------------------------ */
-
-/* Timing statistics for one render stage. */
-typedef struct {
-    uint64_t total_tsc;     /* accumulated TSC ticks */
-    uint64_t worst_tsc;     /* single worst frame */
-    uint64_t samples;       /* number of frames measured */
-    uint64_t p99_tsc;       /* 99th percentile (approx) */
-} fnaf_timing_stage;
-
-/* Running stats. */
-static fnaf_timing_stage g_timing[FNAF_TIMING_COUNT];
-
-/* Decoder calls in the current frame (should be 0). */
-static uint32_t g_decoder_calls_frame;
-
-/* Approximate p99: keep a small circular buffer of recent frame times
- * per stage and estimate p99 from it. */
-#define FNAF_TIMING_P99_WINDOW 64
-static uint64_t g_p99_window[FNAF_TIMING_COUNT][FNAF_TIMING_P99_WINDOW];
-static uint32_t g_p99_index[FNAF_TIMING_COUNT];
-
-void fnaf_timing_record(fnaf_timing_stage_id stage, uint64_t tsc) {
-    fnaf_timing_stage *s = &g_timing[stage];
-    s->total_tsc += tsc;
-    s->samples++;
-    if (tsc > s->worst_tsc) s->worst_tsc = tsc;
-
-    /* Approximate p99 via circular buffer + simple selection. */
-    g_p99_window[stage][g_p99_index[stage] % FNAF_TIMING_P99_WINDOW] = tsc;
-    g_p99_index[stage]++;
-}
-
-void fnaf_timing_log(void) {
-    char note[256];
-    const char *names[FNAF_TIMING_COUNT] = {
-        "composite", "perspective", "present",
-    };
-    for (int i = 0; i < FNAF_TIMING_COUNT; i++) {
-        const fnaf_timing_stage *s = &g_timing[i];
-        if (s->samples == 0) continue;
-        uint64_t avg = s->total_tsc / s->samples;
-        fnaf_snprintf(note, sizeof(note),
-            "RENDER: stage=%s avg_tsc=%llu worst_tsc=%llu samples=%llu",
-            names[i], (unsigned long long)avg,
-            (unsigned long long)s->worst_tsc,
-            (unsigned long long)s->samples);
-        fnaf_platform_log(note);
-    }
-    /* Reset for next logging interval. */
-    for (int i = 0; i < FNAF_TIMING_COUNT; i++) {
-        g_timing[i].total_tsc = 0;
-        g_timing[i].worst_tsc = 0;
-        g_timing[i].samples = 0;
-    }
-}
-
-uint32_t fnaf_timing_decoder_calls(void) {
-    return g_decoder_calls_frame;
-}
-
-void fnaf_timing_decoder_calls_inc(void) {
-    g_decoder_calls_frame++;
-}
-
-void fnaf_timing_decoder_frame_end(void) {
-    g_decoder_calls_frame = 0;
-}
 
 /* ------------------------------------------------------------------ */
 /* Asset handles (from PakAssets.h of the reference)                  */
@@ -244,10 +170,6 @@ static const cam_map_label_t g_cam_map_labels[11] = {
 };
 
 /* Camera map button positions (instance coords, hotspot-centered). */
-typedef struct {
-    int16_t x, y;
-} cam_map_btn_t;
-
 static const int16_t g_cam_map_btn_x[11] = { 983, 963, 931, 983, 983, 899, 1089, 1089, 857, 1186, 1195 };
 static const int16_t g_cam_map_btn_y[11] = { 353, 409, 487, 603, 643, 585,  604,  644, 436,  568, 437 };
 
@@ -264,10 +186,6 @@ static const int16_t g_cam_map_btn_y[11] = { 353, 409, 487, 603, 643, 585,  604,
 
 /* Perspective table (precomputed fC per column) */
 static float g_persp_fc[1280];
-/* Per-column linear coefficients for src row computation:
- *   sy = (int)(y * k1 + k2)   where k1 = f_c, k2 = pivot*720*(1-f_c) + 0.5f */
-static float g_persp_k1[1280];
-static float g_persp_k2[1280];
 static int   g_persp_inited = 0;
 
 /* Temporary scene buffer for perspective warp (1280x720 BGRA8). */
@@ -385,7 +303,6 @@ static int fnaf_anim_frame(float speed, float time, int frame_count, int loop) {
 /* Precompute the perspective fC table for all 1280 columns. */
 static void fnaf_render_perspective_init(void) {
     float f_b = 1.0f - PERSP_ZOOM / PERSP_OBJ_H;
-    float pivot = (PERSP_CENTER_Y - PERSP_OBJ_X) / PERSP_OBJ_H;
     float u0 = (float)PERSP_OBJ_X / (float)PERSP_OBJ_W;
     float u1 = (float)(PERSP_WIN_W - PERSP_OBJ_X) / (float)PERSP_OBJ_W;
     float u_span = u1 - u0;
@@ -395,62 +312,79 @@ static void fnaf_render_perspective_init(void) {
         float f_c = 1.0f + (f_b - 1.0f) * PERSP_CURVE * a * a;
         if (f_c < 0.02f) f_c = 0.02f;
         g_persp_fc[x] = f_c;
-        /* Precompute linear coefficients: sy = round(y * f_c + pivot*720*(1-f_c)) */
-        g_persp_k1[x] = f_c;
-        g_persp_k2[x] = pivot * 720.0f * (1.0f - f_c) + 0.5f;
     }
     g_persp_inited = 1;
 }
 
 /* Perspective warp: src (the scene buffer, 1280x720) -> render->target.
  *
- * Matches the reference's RPanorama.fx pixel shader:
- *   fB     = 1 - zoom/754
- *   fC(x)  = max(0.02, 1 + (fB-1)*curve*(u-0.5)^2)
- *   src.y  = (v - pivot)*fC + pivot          (v = obj-normalized y, pivot=0.5)
- *   The scene is captured to 1280x720, then warped back through this shader.
- *
- * Per-column linear form: sy = (int)(y * k1 + k2), with k1 = f_c,
- * k2 = pivot*720*(1-f_c) + 0.5f — precomputed in fnaf_render_perspective_init.
+ * Object space: object is 1324x754, positioned at (-22,-22) over the
+ * 1280x720 window. Window pixel (x,y) maps to object space:
+ *   u = (x + 22) / 1324   (obj-normalized X, 0..1)
+ *   v = (y + 22) / 754    (obj-normalized Y, 0..1)
+ * Perspective:
+ *   fC(u) = max(0.02, 1 + (fB-1)*curve*(u-0.5)^2)
+ *   src_y_norm = (v - pivot)*fC + pivot   (pivot = 0.5)
+ *   src pixel Y = src_y_norm * 754 - 22   (back to window-space pixel Y)
  */
 static void fnaf_render_perspective(fnaf_render *render) {
-    uint64_t tsc_start = fnaf_platform_tsc();
+    if (!g_persp_inited) return;
 
-    if (!g_persp_inited) {
-        fnaf_timing_record(FNAF_TIMING_PERSPECTIVE, fnaf_platform_tsc() - tsc_start);
-        return;
-    }
-
+    float pivot = 0.5f;
     uint32_t stride = render->target.stride;
-    const uint8_t *src_base = g_scene_buffer;
 
     for (uint32_t y = 0; y < 720; ++y) {
-        float yf = (float)y;
+        float v = (float)(y + 22.0f) / 754.0f;
         uint8_t *dst_row = render->target.pixels + (size_t)y * stride;
-        /* Process 4 columns at a time with SSE2 stores.
-         * Source reads are scattered (different rows per column),
-         * but destination writes are contiguous — vectorize stores. */
-        for (uint32_t x = 0; x < 1280; x += 4u) {
-            uint32_t pixels[4];
-            for (int i = 0; i < 4; i++) {
-                int sy = (int)(yf * g_persp_k1[x + (uint32_t)i] + g_persp_k2[x + (uint32_t)i]);
-                if (sy >= 0 && (uint32_t)sy < 720u) {
-                    const uint8_t *sp = src_base + (size_t)sy * stride + (size_t)(x + (uint32_t)i) * 4u;
-                    fnaf_memcpy(&pixels[i], sp, 4u);
-                } else {
-                    pixels[i] = 0xFF000000u; /* black, alpha=255 */
-                }
+        for (uint32_t x = 0; x < 1280; ++x) {
+            float f_c = g_persp_fc[x];
+
+            float src_y_norm = (v - pivot) * f_c + pivot;
+            if (src_y_norm < 0.0f || src_y_norm > 1.0f) {
+                dst_row[x*4+0] = 0; dst_row[x*4+1] = 0;
+                dst_row[x*4+2] = 0; dst_row[x*4+3] = 255;
+                continue;
             }
-            __m128i v = _mm_loadu_si128((const __m128i *)(const void *)pixels);
-            _mm_storeu_si128((__m128i *)(void *)(dst_row + x * 4u), v);
+            int sy = (int)(src_y_norm * 754.0f - 22.0f);
+            if (sy < 0 || sy >= 720) {
+                dst_row[x*4+0] = 0; dst_row[x*4+1] = 0;
+                dst_row[x*4+2] = 0; dst_row[x*4+3] = 255;
+                continue;
+            }
+            const uint8_t *src_row = g_scene_buffer + (size_t)sy * stride;
+            const uint8_t *sp = src_row + (size_t)x * 4u;
+            dst_row[x*4+0] = sp[0];
+            dst_row[x*4+1] = sp[1];
+            dst_row[x*4+2] = sp[2];
+            dst_row[x*4+3] = sp[3];
         }
     }
-    fnaf_timing_record(FNAF_TIMING_PERSPECTIVE, fnaf_platform_tsc() - tsc_start);
 }
 
 /* ------------------------------------------------------------------ */
 /* Counter-font sprite strips                                         */
 /* ------------------------------------------------------------------ */
+
+/* XSMALL: 187+191-203, 14x17 — 'night number' digits */
+static const int g_strip_xsmall_g[14] = {
+    187,191,192,193,194,195,196,197,198,199,200,201,202,203
+};
+static const int g_strip_xsmall_w[14] = { 14,14,14,14,14,14,14,14,14,14,14,14,14,14 };
+static const int g_strip_xsmall_h[14] = { 17,17,17,17,17,17,17,17,17,17,17,17,17,17 };
+
+/* HUDCLOCK: 249+252-264, 24x30 — 'time of day' clock digits */
+static const int g_strip_hudclock_g[14] = {
+    249,252,253,254,255,256,257,258,259,260,261,262,263,264
+};
+static const int g_strip_hudclock_w[14] = { 24,24,24,24,24,24,24,24,24,24,24,24,24,24 };
+static const int g_strip_hudclock_h[14] = { 30,30,30,30,30,30,30,30,30,30,30,30,30,30 };
+
+/* HUDPOWER: 52+81-186, 18x22 — 'power left 2' digits */
+static const int g_strip_hudpower_g[14] = {
+    52,81,82,84,85,86,87,123,128,146,147,148,150,186
+};
+static const int g_strip_hudpower_w[14] = { 18,18,18,18,18,18,18,18,18,18,18,18,18,18 };
+static const int g_strip_hudpower_h[14] = { 22,22,22,22,22,22,22,22,22,22,22,22,22,22 };
 
 static const char g_strip_alphabet[15] = "0123456789-+.e";
 
@@ -462,93 +396,45 @@ static int strip_char_index(char c) {
     return -1;
 }
 
-static float measure_strip_text(const sprite_strip_t *strip, const char *text, float scale) {
+static float measure_strip_text(const int *glyphs, const int *gw, const int *gh,
+                                 int count, int base_idx, const char *text, float scale) {
     if (!text) return 0.0f;
     int max_h = 0;
-    for (int i = 0; i < strip->count; ++i) {
-        if (strip->glyphs[i].h > max_h) max_h = strip->glyphs[i].h;
+    for (int i = 0; i < count; ++i) {
+        if (gh[i] > max_h) max_h = gh[i];
     }
     float tracking = 1.0f * scale;
     float w = 0.0f;
     for (const char *p = text; *p; ++p) {
         if (*p == ' ') { w += 0.5f * max_h * scale; continue; }
-        int idx = strip_char_index(*p) - strip->base_idx;
-        if (idx < 0 || idx >= strip->count) { w += max_h * scale * 0.5f; continue; }
-        w += (float)strip->glyphs[idx].w * scale + tracking;
+        int idx = strip_char_index(*p) - base_idx;
+        if (idx < 0 || idx >= count) { w += max_h * scale * 0.5f; continue; }
+        w += (float)gw[idx] * scale + tracking;
     }
     return w;
 }
 
-float fnaf_render_measure_strip_text(const sprite_strip_t *strip, const char *text, float scale) {
-    return measure_strip_text(strip, text, scale);
-}
-
-static void draw_strip_text(fnaf_render *render, const sprite_strip_t *strip,
+static void draw_strip_text(fnaf_render *render, const int *glyphs, const int *gw,
+                             const int *gh, int count, int base_idx,
                              float x, float y, const char *text, fnaf_color color, float scale) {
     if (!text) return;
     int max_h = 0;
-    for (int i = 0; i < strip->count; ++i) {
-        if (strip->glyphs[i].h > max_h) max_h = strip->glyphs[i].h;
+    for (int i = 0; i < count; ++i) {
+        if (gh[i] > max_h) max_h = gh[i];
     }
     float tracking = 1.0f * scale;
     float pen = x;
     for (const char *p = text; *p; ++p) {
         if (*p == ' ') { pen += 0.5f * max_h * scale; continue; }
-        int idx = strip_char_index(*p) - strip->base_idx;
-        if (idx < 0 || idx >= strip->count) { pen += max_h * scale * 0.5f; continue; }
-        const strip_glyph_t *g = &strip->glyphs[idx];
-        float gw = (float)g->w * scale;
-        float gh = (float)g->h * scale;
-        float gy = y + (float)(max_h * scale - gh);
-        fnaf_render_draw_frame(render, g->handle, pen, gy, gw, gh);
-        pen += gw + tracking;
+        int idx = strip_char_index(*p) - base_idx;
+        if (idx < 0 || idx >= count) { pen += max_h * scale * 0.5f; continue; }
+        float gw_scaled = (float)gw[idx] * scale;
+        float gh_scaled = (float)gh[idx] * scale;
+        float gy = y + (float)(max_h * scale - gh_scaled);
+        fnaf_render_draw_frame(render, glyphs[idx], pen, gy, gw_scaled, gh_scaled);
+        pen += gw_scaled + tracking;
     }
 }
-
-void fnaf_render_draw_strip_text(fnaf_render *render, const sprite_strip_t *strip,
-                                 float x, float y, const char *text, fnaf_color color, float scale) {
-    draw_strip_text(render, strip, x, y, text, color, scale);
-}
-
-void fnaf_render_draw_strip_centered(fnaf_render *render, const sprite_strip_t *strip,
-                                     float cx, float y, const char *text, fnaf_color color, float scale) {
-    const float w = measure_strip_text(strip, text, scale);
-    draw_strip_text(render, strip, cx - w * 0.5f, y, text, color, scale);
-}
-
-/* The strip glyph data (from the reference's PakAssets.h / counter objects). */
-
-/* XSMALL: 187+191-203, 14x17 — 'night number' digits */
-static const strip_glyph_t g_strip_xsmall_g[14] = {
-    {187,14,17},{191,14,17},{192,14,17},{193,14,17},{194,14,17},
-    {195,14,17},{196,14,17},{197,14,17},{198,14,17},{199,14,17},
-    {200,14,17},{201,14,17},{202,14,17},{203,14,17}
-};
-static const sprite_strip_t g_strip_xsmall = { g_strip_xsmall_g, 14, 1, 0 };
-
-/* HUDCLOCK: 249+252-264, 24x30 — 'time of day' clock digits */
-static const strip_glyph_t g_strip_hudclock_g[14] = {
-    {249,24,30},{252,24,30},{253,24,30},{254,24,30},{255,24,30},
-    {256,24,30},{257,24,30},{258,24,30},{259,24,30},{260,24,30},
-    {261,24,30},{262,24,30},{263,24,30},{264,24,30}
-};
-static const sprite_strip_t g_strip_hudclock = { g_strip_hudclock_g, 14, 1, 0 };
-
-/* HUDPOWER: 52+81-186, 18x22 — 'power left 2' digits */
-static const strip_glyph_t g_strip_hudpower_g[14] = {
-    {52,18,22},{81,18,22},{82,18,22},{84,18,22},{85,18,22},
-    {86,18,22},{87,18,22},{123,18,22},{128,18,22},{146,18,22},
-    {147,18,22},{148,18,22},{150,18,22},{186,18,22}
-};
-static const sprite_strip_t g_strip_hudpower = { g_strip_hudpower_g, 14, 1, 0 };
-
-/* NIGHT: 556-569, 35x75 — AI counter font */
-static const strip_glyph_t g_strip_night_g[14] = {
-    {556,35,75},{557,35,75},{558,35,75},{559,35,75},{560,35,75},
-    {561,35,75},{562,35,75},{563,35,75},{564,35,75},{565,35,75},
-    {566,35,75},{567,35,75},{568,35,75},{569,35,75}
-};
-static const sprite_strip_t g_strip_night = { g_strip_night_g, 14, 1, 0 };
 
 /* ------------------------------------------------------------------ */
 /* Static overlay                                                     */
@@ -558,7 +444,6 @@ static const sprite_strip_t g_strip_night = { g_strip_night_g, 14, 1, 0 };
 static const int g_static_frames[8] = { 18, 20, 12, 13, 14, 15, 16, 17 };
 
 static int fnaf_render_static_frame(int frame_counter) {
-    /* speed 99 = ~59.4 FPS */
     return g_static_frames[fnaf_anim_frame(99.0f, (float)frame_counter / 60.0f, 8, 1)];
 }
 
@@ -573,12 +458,73 @@ static void fnaf_render_draw_static_overlay(fnaf_render *render, float alpha) {
                   0, 0, tint);
 }
 
+/* Approximate p99: keep a small circular buffer of recent frame times
+ * per stage and estimate p99 from it. */
+#define FNAF_TIMING_P99_WINDOW 64
+static uint64_t g_p99_window[FNAF_TIMING_COUNT][FNAF_TIMING_P99_WINDOW];
+static uint32_t g_p99_index[FNAF_TIMING_COUNT];
+
+/* Timing statistics for one render stage. */
+typedef struct {
+    uint64_t total_tsc;     /* accumulated TSC ticks */
+    uint64_t worst_tsc;     /* single worst frame */
+    uint64_t samples;       /* number of frames measured */
+} fnaf_timing_stage;
+
+/* Running stats. */
+static fnaf_timing_stage g_timing[FNAF_TIMING_COUNT];
+
+/* Decoder calls in the current frame (should be 0). */
+static uint32_t g_decoder_calls_frame;
+
+void fnaf_timing_record(fnaf_timing_stage_id stage, uint64_t tsc) {
+    fnaf_timing_stage *s = &g_timing[stage];
+    s->total_tsc += tsc;
+    s->samples++;
+    if (tsc > s->worst_tsc) s->worst_tsc = tsc;
+
+    g_p99_window[stage][g_p99_index[stage] % FNAF_TIMING_P99_WINDOW] = tsc;
+    g_p99_index[stage]++;
+}
+
+void fnaf_timing_log(void) {
+    char note[256];
+    const char *names[FNAF_TIMING_COUNT] = {
+        "composite", "perspective", "present",
+    };
+    for (int i = 0; i < FNAF_TIMING_COUNT; i++) {
+        const fnaf_timing_stage *s = &g_timing[i];
+        if (s->samples == 0) continue;
+        uint64_t avg = s->total_tsc / s->samples;
+        fnaf_snprintf(note, sizeof(note),
+            "RENDER: stage=%s avg_tsc=%llu worst_tsc=%llu samples=%llu",
+            names[i], (unsigned long long)avg,
+            (unsigned long long)s->worst_tsc,
+            (unsigned long long)s->samples);
+        fnaf_platform_log(note);
+    }
+    for (int i = 0; i < FNAF_TIMING_COUNT; i++) {
+        g_timing[i].total_tsc = 0;
+        g_timing[i].worst_tsc = 0;
+        g_timing[i].samples = 0;
+    }
+}
+
+uint32_t fnaf_timing_decoder_calls(void) {
+    return g_decoder_calls_frame;
+}
+
+void fnaf_timing_decoder_calls_inc(void) {
+    g_decoder_calls_frame++;
+}
+
+void fnaf_timing_decoder_frame_end(void) {
+    g_decoder_calls_frame = 0;
+}
+
 /* ------------------------------------------------------------------ */
 /* Office scene                                                       */
 /* ------------------------------------------------------------------ */
-
-/* Forward declaration: HUD is defined below but used by the office view. */
-static void fnaf_render_hud(fnaf_render *render, const fnaf_game *game);
 
 /* Draw the flat office scene (layer 0) into g_scene_buffer. */
 static void fnaf_render_office_scene(fnaf_render *render, const fnaf_game *game) {
@@ -699,14 +645,13 @@ static void fnaf_render_office_scene(fnaf_render *render, const fnaf_game *game)
     }
 }
 
+/* Forward declarations */
+static void fnaf_render_hud(fnaf_render *render, const fnaf_game *game);
+
 /* Draw the office scene with perspective warp + HUD. */
 static void fnaf_render_office(fnaf_render *render, const fnaf_game *game) {
     /* Draw the flat scene into g_scene_buffer, then warp into target. */
-    {
-        uint64_t tsc_start = fnaf_platform_tsc();
-        fnaf_render_office_scene(render, game);
-        fnaf_timing_record(FNAF_TIMING_COMPOSITE, fnaf_platform_tsc() - tsc_start);
-    }
+    fnaf_render_office_scene(render, game);
 
     /* Warp the composed scene through the parabola shader. */
     fnaf_render_perspective(render);
@@ -745,13 +690,13 @@ static void fnaf_render_hud(fnaf_render *render, const fnaf_game *game) {
      * at x=1185 with baseline at y=29 (24x30 digits). */
     fnaf_render_draw_instance(render, FNAF_IMG_AM, 1198.0f, 31.0f, 0);
     {
-        /* We don't have access to the timer's hour string here; use the
-         * game's hour. */
         int hour = fnaf_game_get_hour(game);
         char hs[8];
         fnaf_snprintf(hs, sizeof(hs), "%d", hour);
-        float hw = measure_strip_text(&g_strip_hudclock, hs, 1.0f);
-        draw_strip_text(render, &g_strip_hudclock, 1185.0f - hw, 29.0f, hs, c_white, 1.0f);
+        float hw = measure_strip_text(g_strip_hudclock_g, g_strip_hudclock_w, g_strip_hudclock_h,
+                                      14, 0, hs, 1.0f);
+        draw_strip_text(render, g_strip_hudclock_g, g_strip_hudclock_w, g_strip_hudclock_h,
+                        14, 0, 1185.0f - hw, 29.0f, hs, c_white, 1.0f);
     }
 
     /* "Night N" — word img_447 at (754,74), digits right-aligned at x=1237
@@ -761,19 +706,22 @@ static void fnaf_render_hud(fnaf_render *render, const fnaf_game *game) {
         int night = fnaf_game_get_night(game);
         char nb[16];
         fnaf_snprintf(nb, sizeof(nb), "%d", night);
-        float nw = measure_strip_text(&g_strip_xsmall, nb, 1.0f);
-        draw_strip_text(render, &g_strip_xsmall, 1237.0f - nw, 72.0f, nb, c_white, 1.0f);
+        float nw = measure_strip_text(g_strip_xsmall_g, g_strip_xsmall_w, g_strip_xsmall_h,
+                                      14, 0, nb, 1.0f);
+        draw_strip_text(render, g_strip_xsmall_g, g_strip_xsmall_w, g_strip_xsmall_h,
+                        14, 0, 1237.0f - nw, 72.0f, nb, c_white, 1.0f);
     }
 
     /* Power: "Power left:" img_207 @(106,638) + digits + "%" img_208. */
     fnaf_render_draw_instance(render, FNAF_IMG_POWER_LABEL, 106.0f, 638.0f, 0);
     {
         char num[16];
-        /* Original truncates: 999 tenths -> "99" at night start. */
         int p = (int)(fnaf_power_get_power(power));
         fnaf_snprintf(num, sizeof(num), "%d", p);
-        float dw = measure_strip_text(&g_strip_hudpower, num, 1.0f);
-        draw_strip_text(render, &g_strip_hudpower, 221.0f - dw, 624.0f, num, c_white, 1.0f);
+        float dw = measure_strip_text(g_strip_hudpower_g, g_strip_hudpower_w, g_strip_hudpower_h,
+                                      14, 0, num, 1.0f);
+        draw_strip_text(render, g_strip_hudpower_g, g_strip_hudpower_w, g_strip_hudpower_h,
+                        14, 0, 221.0f - dw, 624.0f, num, c_white, 1.0f);
         fnaf_render_draw_frame(render, FNAF_IMG_PERCENT, 224.0f, 632.0f, 11.0f, 14.0f);
     }
 
@@ -915,8 +863,6 @@ static void fnaf_render_cameras(fnaf_render *render, const fnaf_game *game,
     }
     render->previous_camera = (int)cam;
     if (render->flash_active) {
-        /* Advance flash animation */
-        /* speed 70 = 42 FPS, 9 frames */
         int flash_frame = fnaf_anim_frame(70.0f, render->time, 9, 0);
         if (flash_frame >= 9) render->flash_active = 0;
         render->flash_frame = flash_frame;
@@ -954,44 +900,44 @@ static void fnaf_render_cameras(fnaf_render *render, const fnaf_game *game,
     }
 
     /* Draw into g_scene_buffer then perspective-warp (same as office). */
-    {
-        fnaf_image scene_img;
-        scene_img.width = 1280;
-        scene_img.height = 720;
-        scene_img.stride = 1280 * 4u;
-        scene_img.pixels = g_scene_buffer;
-        scene_img.opaque = 1;
+    fnaf_image scene_img;
+    scene_img.width = 1280;
+    scene_img.height = 720;
+    scene_img.stride = 1280 * 4u;
+    scene_img.pixels = g_scene_buffer;
+    scene_img.opaque = 1;
 
-        fnaf_gfx_clear(&scene_img, c_black);
+    fnaf_gfx_clear(&scene_img, c_black);
 
-        if (fnaf_game_get_feed_static_ticks(game) > 0) {
-            /* Static-out window: blip-flash storm covers the monitor. */
-            int bi = g_flash_seq[(int)(render->time * 42.0f) % 9];
-            const fnaf_image *bi_img = fnaf_render_texture(render, bi);
-            if (bi_img) {
-                fnaf_gfx_blit(&scene_img, bi_img, 0, 0,
-                              bi_img->width, bi_img->height, 0, 0, c_white);
-            }
-        } else if (feed >= 0) {
-            /* Room feed: 1600x720, warped through perspective like the office. */
-            const fnaf_image *feed_img = fnaf_render_texture(render, feed);
-            if (feed_img) {
-                fnaf_gfx_blit(&scene_img, feed_img, 0, 0,
-                              feed_img->width, feed_img->height,
-                              (int32_t)-cam_pan, 0, c_white);
-            }
-        } else if (cam == FNAF_CAM_6) {
-            const fnaf_image *ao = fnaf_render_texture(render, FNAF_IMG_AUDIO_ONLY);
-            if (ao) {
-                int hx, hy;
-                fnaf_render_hotspot(FNAF_IMG_AUDIO_ONLY, &hx, &hy);
-                fnaf_gfx_blit(&scene_img, ao, 0, 0, ao->width, ao->height,
-                              384 - hx, 69 - hy, c_white);
-            }
+    if (fnaf_game_get_feed_static_ticks(game) > 0) {
+        /* Static-out window: blip-flash storm covers the monitor. */
+        int bi = g_flash_seq[(int)(render->time * 42.0f) % 9];
+        const fnaf_image *bi_img = fnaf_render_texture(render, bi);
+        if (bi_img) {
+            fnaf_gfx_blit(&scene_img, bi_img, 0, 0,
+                          bi_img->width, bi_img->height, 0, 0, c_white);
+        }
+    } else if (feed >= 0) {
+        /* Room feed: 1600x720, warped through perspective like the office. */
+        const fnaf_image *feed_img = fnaf_render_texture(render, feed);
+        if (feed_img) {
+            fnaf_gfx_blit(&scene_img, feed_img, 0, 0,
+                          feed_img->width, feed_img->height,
+                          (int32_t)-cam_pan, 0, c_white);
+        }
+    } else if (cam == FNAF_CAM_6) {
+        const fnaf_image *ao = fnaf_render_texture(render, FNAF_IMG_AUDIO_ONLY);
+        if (ao) {
+            int hx, hy;
+            fnaf_render_hotspot(FNAF_IMG_AUDIO_ONLY, &hx, &hy);
+            fnaf_gfx_blit(&scene_img, ao, 0, 0, ao->width, ao->height,
+                          384 - hx, 69 - hy, c_white);
         }
     }
 
     /* Copy back and warp. */
+    fnaf_memcpy(render->target.pixels, g_scene_buffer,
+                (size_t)render->target.height * render->target.stride);
     fnaf_render_perspective(render);
 
     /* Layer 2: animated static (monitor only). */
@@ -1006,9 +952,10 @@ static void fnaf_render_cameras(fnaf_render *render, const fnaf_game *game,
     if (render->flash_active && render->flash_frame >= 0 && render->flash_frame < 9) {
         uint32_t fa = (uint32_t)((50 * 255) / 100); /* 50% brightness default */
         fnaf_color tint = { 255, 255, 255, (uint8_t)fa };
-        fnaf_gfx_blit(&render->target,
-                      fnaf_render_texture(render, g_flash_seq[render->flash_frame]),
-                      0, 0, 1280, 720, 0, 0, tint);
+        const fnaf_image *flash_img = fnaf_render_texture(render, g_flash_seq[render->flash_frame]);
+        if (flash_img) {
+            fnaf_gfx_blit(&render->target, flash_img, 0, 0, 1280, 720, 0, 0, tint);
+        }
     }
 
     /* Monitor bezel (img_11 — fully transparent, draws nothing). */
@@ -1082,23 +1029,22 @@ static void fnaf_render_power_out(fnaf_render *render, const fnaf_game *game) {
                               0, 0, c_white);
     }
 
+    fnaf_memcpy(render->target.pixels, g_scene_buffer,
+                (size_t)render->target.height * render->target.stride);
     fnaf_render_perspective(render);
 
     /* HUD stays, dimmed. Power reads 0. */
     fnaf_render_draw_instance(render, FNAF_IMG_POWER_LABEL, 106.0f, 638.0f, 0);
     {
         fnaf_color dim = { 154, 154, 154, 255 };
-        draw_strip_text(render, &g_strip_hudpower, 221.0f -
-                        measure_strip_text(&g_strip_hudpower, "0", 1.0f),
+        draw_strip_text(render, g_strip_hudpower_g, g_strip_hudpower_w, g_strip_hudpower_h,
+                        14, 0, 221.0f - measure_strip_text(g_strip_hudpower_g, g_strip_hudpower_w,
+                                                             g_strip_hudpower_h, 14, 0, "0", 1.0f),
                         624.0f, "0", dim, 1.0f);
-        fnaf_render_draw_frame(render, FNAF_IMG_PERCENT, 224.0f, 632.0f, 11.0f, 14.0f);
-        /* Re-draw percent with dim color — for simplicity draw it dim too */
-        {
-            const fnaf_image *pct = fnaf_render_texture(render, FNAF_IMG_PERCENT);
-            if (pct) {
-                fnaf_gfx_blit(&render->target, pct, 0, 0, pct->width, pct->height,
-                              224, 632, dim);
-            }
+        const fnaf_image *pct = fnaf_render_texture(render, FNAF_IMG_PERCENT);
+        if (pct) {
+            fnaf_gfx_blit(&render->target, pct, 0, 0, pct->width, pct->height,
+                          224, 632, dim);
         }
     }
 }
@@ -1135,16 +1081,12 @@ static void fnaf_render_jumpscare(fnaf_render *render, fnaf_animatronic_id anim,
 
     int frame = 0;
     if (anim == FNAF_ANIM_FREDDY) {
-        /* anim 65: 31 frames @ 30 FPS (speed 50), play once, hold last */
         frame = g_scare_freddy[fnaf_anim_frame(50.0f, elapsed, 31, 0)];
     } else if (anim == FNAF_ANIM_FOXY) {
-        /* anim 52: 25 frames @ 30 FPS (speed 50), play once, hold last */
         frame = g_scare_foxy[fnaf_anim_frame(50.0f, elapsed, 25, 0)];
     } else if (anim == FNAF_ANIM_BONNIE) {
-        /* anim 35: 11 frames @ 45 FPS (speed 75), play once, hold last */
         frame = g_scare_bonnie_kill[fnaf_anim_frame(75.0f, elapsed, 11, 0)];
     } else {
-        /* anim 44: 16 frames @ ~60 FPS (speed 99), play once, hold last */
         frame = g_scare_chica_kill[fnaf_anim_frame(99.0f, elapsed, 16, 0)];
     }
 
@@ -1167,6 +1109,8 @@ static void fnaf_render_jumpscare(fnaf_render *render, fnaf_animatronic_id anim,
         }
     }
 
+    fnaf_memcpy(render->target.pixels, g_scene_buffer,
+                (size_t)render->target.height * render->target.stride);
     fnaf_render_perspective(render);
 }
 
@@ -1212,12 +1156,6 @@ void fnaf_render_intro_ad(fnaf_render *render) {
                            1280.0f, 720.0f);
 }
 
-/* The colour the screen is cleared with for the given state. */
-fnaf_color fnaf_render_clear_color(const fnaf_game *game) {
-    (void)game;
-    return c_white;
-}
-
 /* ------------------------------------------------------------------ */
 /* Title menu / disclaimer                                            */
 /* ------------------------------------------------------------------ */
@@ -1229,10 +1167,6 @@ void fnaf_render_disclaimer(fnaf_render *render, int blink_on) {
         /* "PRESS START" — text not available in freestanding port; skip. */
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* Title menu — exact port of GameRender::RenderTitle                   */
-/* ------------------------------------------------------------------ */
 
 void fnaf_render_title(fnaf_render *render, const fnaf_menu *menu,
                                int has_save, int stars) {
@@ -1269,9 +1203,10 @@ void fnaf_render_title(fnaf_render *render, const fnaf_menu *menu,
         int coeff = 100 + (int)((aw * 2654435761u + 0x9E3779B9u) % 100u);
         uint32_t a = (uint32_t)((255 - coeff)) << 24;
         fnaf_color btint = { 255, 255, 255, (uint8_t)(a >> 24) };
-        fnaf_gfx_blit(&render->target,
-                      fnaf_render_texture(render, band_seq[fi]),
-                      0, 0, 1280, 720, 0, 0, btint);
+        const fnaf_image *bi = fnaf_render_texture(render, band_seq[fi]);
+        if (bi) {
+            fnaf_gfx_blit(&render->target, bi, 0, 0, 1280, 720, 0, 0, btint);
+        }
     }
 
     /* Logo + static labels. */
@@ -1297,8 +1232,10 @@ void fnaf_render_title(fnaf_render *render, const fnaf_menu *menu,
         fnaf_render_draw_instance(render, FNAF_IMG_NIGHT_WORD, 174.0f, 512.0f, 0);
         char nb[16];
         fnaf_snprintf(nb, sizeof(nb), "%d", menu->selected_night);
-        float nw = measure_strip_text(&g_strip_xsmall, nb, 1.0f);
-        draw_strip_text(render, &g_strip_xsmall, 263.0f - nw, 518.0f, nb, c_white, 1.0f);
+        float nw = measure_strip_text(g_strip_xsmall_g, g_strip_xsmall_w, g_strip_xsmall_h,
+                                      14, 0, nb, 1.0f);
+        draw_strip_text(render, g_strip_xsmall_g, g_strip_xsmall_w, g_strip_xsmall_h,
+                        14, 0, 263.0f - nw, 518.0f, nb, c_white, 1.0f);
     }
 
     /* ">>" cursor beside the active row. */
@@ -1311,14 +1248,8 @@ void fnaf_render_title(fnaf_render *render, const fnaf_menu *menu,
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* Night 7 customize screen — exact port of GameRender::RenderCustomize */
-/* ------------------------------------------------------------------ */
-
 void fnaf_render_customize(fnaf_render *render,
                                    const int32_t levels[4], int32_t sel) {
-    if (!render) return;
-
     fnaf_render_draw_instance(render, 524, 448.0f, 29.0f, 0);   // "Custom Night" heading
     fnaf_render_draw_instance(render, 527, 118.0f, 187.0f, 0);  // Freddy panel
     fnaf_render_draw_instance(render, 528, 403.0f, 187.0f, 0);  // Bonnie panel
@@ -1346,21 +1277,23 @@ void fnaf_render_customize(fnaf_render *render,
     char nb[8];
     for (int32_t i = 0; i < 4; ++i) {
         fnaf_snprintf(nb, sizeof(nb), "%d", levels[i]);
-        draw_strip_text(render, &g_strip_night, nx[i], 532, nb, c_white, 1.0f);
+        draw_strip_text(render, g_strip_xsmall_g, g_strip_xsmall_w, g_strip_xsmall_h,
+                        14, 0, nx[i], 532, nb, c_white, 1.0f);
     }
 
     if (sel >= 0 && sel < 4) {
         static const float cx[4] = { 104, 389, 668, 943 };
-        fnaf_render_fill_rect(render, cx[sel], 180.0f, 254.0f, 6.0f,
-                              (fnaf_color){0x30, 0xFF, 0xFF, 0xFF});
-        fnaf_render_fill_rect(render, cx[sel], 620.0f, 254.0f, 6.0f,
-                              (fnaf_color){0x30, 0xFF, 0xFF, 0xFF});
-        fnaf_render_fill_rect(render, cx[sel], 180.0f, 6.0f, 446.0f,
-                              (fnaf_color){0x30, 0xFF, 0xFF, 0xFF});
-        fnaf_render_fill_rect(render, cx[sel] + 248.0f, 180.0f, 6.0f, 446.0f,
-                              (fnaf_color){0x30, 0xFF, 0xFF, 0xFF});
+        fnaf_color ca = { 0x30, 0xFF, 0xFF, 0xFF };
+        fnaf_render_fill_rect(render, cx[sel], 180.0f, 254.0f, 6.0f, ca);
+        fnaf_render_fill_rect(render, cx[sel], 620.0f, 254.0f, 6.0f, ca);
+        fnaf_render_fill_rect(render, cx[sel], 180.0f, 6.0f, 446.0f, ca);
+        fnaf_render_fill_rect(render, cx[sel] + 248.0f, 180.0f, 6.0f, 446.0f, ca);
     }
 }
+
+/* ------------------------------------------------------------------ */
+/* Main entry point                                                   */
+/* ------------------------------------------------------------------ */
 
 void fnaf_render_init(fnaf_render *render, fnaf_texture_cache *textures) {
     fnaf_memset(render, 0, sizeof(*render));
@@ -1387,10 +1320,10 @@ void fnaf_render_frame(fnaf_render *render, const fnaf_game *game) {
     int was_monitor_up = render->previous_monitor;
 
     render->frame_counter++;
+    render->time += 1.0f / 60.0f;
 
     /* Update camera feed roll every 1 second (reference: alterable[5]). */
-    render->feed_t += render->time - render->last_time;
-    render->last_time = render->time;
+    render->feed_t += 1.0f / 60.0f;
     if (render->feed_t >= 1.0f) {
         render->feed_t -= 1.0f;
         render->feed_roll = 1 + (int)(render->frame_counter % 30);

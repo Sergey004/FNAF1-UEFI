@@ -23,6 +23,9 @@ extern EFI_SYSTEM_TABLE   *g_fnaf_st;
 extern EFI_BOOT_SERVICES  *g_fnaf_bs;
 extern EFI_HANDLE          g_fnaf_image_handle;
 
+/* GUIDs defined in fnaf_guids.c. */
+extern EFI_GUID gEfiPciIoProtocolGuid;
+
 /* Audio buffer shared between the mixer and the platform audio layer. */
 extern int16_t   *g_audio_block;
 extern uint32_t   g_audio_block_frames;

@@ -24,6 +24,8 @@
 
 #include <stdint.h>
 
+#include <Protocol/PciIo.h>
+
 #include "../../audio/include/fnaf_audio_uefi.h"
 #include "../../audio/include/fnaf_mixer.h"
 
@@ -223,6 +225,37 @@ void fnaf_platform_fatal(const char *msg) {
     }
 }
 
+/* Connect the HDA PCI controller to the AudioDxe driver so that
+ * EFI_AUDIO_IO_PROTOCOL becomes available. Called after AudioDxe is
+ * loaded via LoadImage/StartImage from the ESP. */
+static void audio_connect_hda(EFI_HANDLE audio_dxe) {
+    EFI_HANDLE drivers[2] = { audio_dxe, NULL };
+    EFI_HANDLE *handles = NULL;
+    UINTN count = 0;
+    EFI_GUID pci_guid = gEfiPciIoProtocolGuid;
+
+    if (g_fnaf_bs->LocateHandleBuffer(ByProtocol, &pci_guid, NULL,
+                                      &count, &handles) != EFI_SUCCESS)
+        return;
+
+    for (UINTN i = 0; i < count; i++) {
+        EFI_PCI_IO_PROTOCOL *pci = NULL;
+        uint32_t cls = 0;
+
+        if (g_fnaf_bs->HandleProtocol(handles[i], &pci_guid, (void **)&pci) != EFI_SUCCESS)
+            continue;
+        /* Class code at offset 0x08: [31:24] base class, [23:16] sub-class */
+        if (pci->Pci.Read(pci, EfiPciIoWidthUint32, 0x08, 1, &cls) != EFI_SUCCESS)
+            continue;
+        if ((cls >> 16) != 0x0403)          /* multimedia / HD Audio */
+            continue;
+
+        if (g_fnaf_bs->ConnectController(handles[i], drivers, NULL, TRUE) != EFI_SUCCESS)
+            fnaf_log_write("AUDIO: ConnectController on HDA failed");
+    }
+    g_fnaf_bs->FreePool(handles);
+}
+
 /* ------------------------------------------------------------------ */
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
@@ -295,6 +328,8 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
                         status = g_fnaf_bs->StartImage(audio_dxe_handle, NULL, NULL);
                         if (status != EFI_SUCCESS) {
                             fnaf_log_write("AUDIO: AudioDxe loaded but StartImage failed");
+                        } else {
+                            audio_connect_hda(audio_dxe_handle);
                         }
                     } else {
                         fnaf_log_write("AUDIO: AudioDxe LoadImage failed");

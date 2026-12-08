@@ -36,6 +36,15 @@ COMMON_CFLAGS := -std=c17 -Wall -Wextra -Werror -Wno-unused-parameter \
                  -Wvla -Wundef -Wpointer-arith \
                  -Wcast-align -Wwrite-strings -Wredundant-decls
 
+# Stage 3a: FNAF_RENDER_SCALAR=1 forces the scalar reference implementation
+# (no SSE2 optimizations). Used to validate optimized paths pixel-for-pixel.
+FNAF_RENDER_SCALAR ?= 0
+ifeq ($(FNAF_RENDER_SCALAR),1)
+RENDER_DEFINE := -DFNAF_RENDER_SCALAR=1
+else
+RENDER_DEFINE := -DFNAF_RENDER_SCALAR=0
+endif
+
 UEFI_CFLAGS  := --target=$(TARGET) $(COMMON_CFLAGS) -Wno-microsoft-include -Wno-macro-redefined -ffreestanding \
 		-I../OpenCorePkg/Include \
 		-fshort-wchar -fno-stack-protector -mno-red-zone \
@@ -45,11 +54,13 @@ UEFI_CFLAGS  := --target=$(TARGET) $(COMMON_CFLAGS) -Wno-microsoft-include -Wno-
 		-I$(EDK2_INCLUDE)/IndustryStandard -I$(EDK2_INCLUDE)/Protocol \
 		-I$(EDK2_INCLUDE)/Guid -I$(EDK2_INCLUDE)/Library \
 		-I$(EDK2_INCLUDE)/Pi -Isrc/platform -Isrc/platform/include -Isrc/core/include \
-		-Isrc/render/include -Isrc/gfx/include -Isrc/audio/include
+		-Isrc/render/include -Isrc/gfx/include -Isrc/audio/include \
+		$(RENDER_DEFINE)
 
 HOST_CFLAGS  := $(COMMON_CFLAGS) -O2 -g -Isrc/platform -Isrc/platform/include \
                 -Isrc/core/include -Isrc/render/include -Isrc/gfx/include \
-                -Isrc/audio/include
+                -Isrc/audio/include \
+		$(RENDER_DEFINE)
 
 # --------------------------------------------------------------------
 # Sources

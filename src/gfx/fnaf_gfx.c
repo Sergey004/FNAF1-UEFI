@@ -1,5 +1,11 @@
 /*
  * fnaf_gfx.c - the software rasteriser.
+ *
+ * Scalar reference implementations with dispatch wrappers. When
+ * FNAF_RENDER_SCALAR is 0, optimized (_opt) variants are used when
+ * available; otherwise the scalar path runs. See fnaf_render_dispatch.h.
+ *
+ * Stage 3a, step 2: keep the scalar path as a reference for tests.
  */
 #include "include/fnaf_gfx.h"
 
@@ -12,7 +18,7 @@
  * The blend is the reference's: straight alpha, so the source colour is
  * multiplied by the source alpha and the destination by its inverse.
  */
-void fnaf_gfx_blend_pixel(uint8_t *dst, const uint8_t *src, fnaf_color tint) {
+void fnaf_gfx_blend_pixel_scalar(uint8_t *dst, const uint8_t *src, fnaf_color tint) {
     uint32_t alpha = (uint32_t)src[3] * (uint32_t)tint.a / 255u;
     uint32_t inverse = 255u - alpha;
     uint32_t i;
@@ -41,7 +47,12 @@ void fnaf_gfx_blend_pixel(uint8_t *dst, const uint8_t *src, fnaf_color tint) {
     dst[3] = 255u;
 }
 
-void fnaf_gfx_blit(fnaf_image *dst, const fnaf_image *src,
+/* Dispatch wrapper for fnaf_gfx_blend_pixel. */
+void fnaf_gfx_blend_pixel(uint8_t *dst, const uint8_t *src, fnaf_color tint) {
+    fnaf_gfx_blend_pixel_scalar(dst, src, tint);
+}
+
+void fnaf_gfx_blit_scalar(fnaf_image *dst, const fnaf_image *src,
                    int32_t src_x, int32_t src_y, uint32_t src_w, uint32_t src_h,
                    int32_t dst_x, int32_t dst_y, fnaf_color tint) {
     uint32_t row;
@@ -134,7 +145,14 @@ void fnaf_gfx_blit(fnaf_image *dst, const fnaf_image *src,
     }
 }
 
-void fnaf_gfx_blit_scaled(fnaf_image *dst, const fnaf_image *src,
+/* Dispatch wrapper for fnaf_gfx_blit. */
+void fnaf_gfx_blit(fnaf_image *dst, const fnaf_image *src,
+                   int32_t src_x, int32_t src_y, uint32_t src_w, uint32_t src_h,
+                   int32_t dst_x, int32_t dst_y, fnaf_color tint) {
+    fnaf_gfx_blit_scalar(dst, src, src_x, src_y, src_w, src_h, dst_x, dst_y, tint);
+}
+
+void fnaf_gfx_blit_scaled_scalar(fnaf_image *dst, const fnaf_image *src,
                           uint32_t src_x, uint32_t src_y, uint32_t src_w, uint32_t src_h,
                           int32_t dst_x, int32_t dst_y, uint32_t dst_w, uint32_t dst_h,
                           fnaf_color tint) {
@@ -176,7 +194,16 @@ void fnaf_gfx_blit_scaled(fnaf_image *dst, const fnaf_image *src,
     }
 }
 
-void fnaf_gfx_fill_rect(fnaf_image *dst, int32_t x, int32_t y,
+/* Dispatch wrapper for fnaf_gfx_blit_scaled. */
+void fnaf_gfx_blit_scaled(fnaf_image *dst, const fnaf_image *src,
+                          uint32_t src_x, uint32_t src_y, uint32_t src_w, uint32_t src_h,
+                          int32_t dst_x, int32_t dst_y, uint32_t dst_w, uint32_t dst_h,
+                          fnaf_color tint) {
+    fnaf_gfx_blit_scaled_scalar(dst, src, src_x, src_y, src_w, src_h,
+                                dst_x, dst_y, dst_w, dst_h, tint);
+}
+
+void fnaf_gfx_fill_rect_scalar(fnaf_image *dst, int32_t x, int32_t y,
                          uint32_t width, uint32_t height, fnaf_color color) {
     uint32_t row;
     uint32_t column;
@@ -210,6 +237,12 @@ void fnaf_gfx_fill_rect(fnaf_image *dst, int32_t x, int32_t y,
             target += 4;
         }
     }
+}
+
+/* Dispatch wrapper for fnaf_gfx_fill_rect. */
+void fnaf_gfx_fill_rect(fnaf_image *dst, int32_t x, int32_t y,
+                        uint32_t width, uint32_t height, fnaf_color color) {
+    fnaf_gfx_fill_rect_scalar(dst, x, y, width, height, color);
 }
 
 void fnaf_gfx_clear(fnaf_image *dst, fnaf_color color) {

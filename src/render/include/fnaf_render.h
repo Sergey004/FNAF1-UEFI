@@ -29,6 +29,7 @@ typedef struct {
     fnaf_texture_cache *textures;
     fnaf_image          target;
     float               look_dir;      /* -1 to 1 */
+    float               pan_x;         /* the horizontal pan of the office */
     float               time;          /* the seconds since the start */
     int                 frame_counter;
     int                 previous_camera;

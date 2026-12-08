@@ -6,6 +6,7 @@
 #include "../platform/platform.h"
 
 #include <stddef.h>
+#include <stdint.h>
 #include "../core/include/fnaf_libc.h"
 
 int fnaf_textures_init(fnaf_texture_cache *cache, fnaf_pak *pak) {

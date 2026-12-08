@@ -89,6 +89,15 @@ static const int g_camera_labels[11] = {
 #define PERSP_CENTER_Y  355.0f
 #define PERSP_CURVE       4.0f
 
+/* The serialized perspective object of FNAF 1: 1324x754 over the 1280x720
+ * window, with the origin at (-22,-22). */
+#define FNAF_PERSP_OBJ_W 1324
+#define FNAF_PERSP_OBJ_H  754
+#define FNAF_PERSP_ORG_X  -22
+#define FNAF_PERSP_ORG_Y  -22
+#define FNAF_PERSP_WIN_W 1280
+#define FNAF_PERSP_WIN_H  720
+
 /* ------------------------------------------------------------------ */
 
 static fnaf_color fnaf_color_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
@@ -198,61 +207,95 @@ static void fnaf_render_draw(fnaf_render *render, int handle, int32_t x, int32_t
 
 /*
  * The office is warped through a parabola, the way the original's
- * Perspective shader does it. The reference's formula:
+ * Perspective extension does it. The reference's shader:
  *
- *     fB = 1 - zoom / objH
- *     a  = u - 0.5
- *     fC = max(0.02, 1 + (fB - 1) * kc * a * a)
- *     srcY = (v - vc) * fC + vc
+ *     fB    = 1 - zoom / objH
+ *     fC(u) = max(0.02, 1 + (fB - 1) * curve * (u - 0.5)^2)
+ *     src.y = (v - pivot) * fC + pivot
  *
- * The factor fC only depends on the column, so the table is worked out
- * once per frame.
+ * The serialized object of FNAF 1 is 1324x754 over the 1280x720 window
+ * with the origin at (-22,-22), so the visible window samples the
+ * parabola over u in [22/1324, 1302/1324]. At the edges fC is about 0.63,
+ * so the edge columns stretch the source band and the office appears to
+ * bulge.
+ *
+ * The source is the captured scene, so the horizontal coordinate is the
+ * one the shader uses: the window samples the central part of the capture
+ * and stretches it to the full width.
  */
 static void fnaf_render_perspective(fnaf_render *render, const fnaf_image *source,
-                                    uint32_t object_height, uint32_t pan) {
+                                    uint32_t object_height) {
     uint32_t x;
     uint32_t y;
     float    f_b;
-    float    kc = PERSP_CURVE * 0.01f;
-    float    centre_y = PERSP_CENTER_Y;
+    float    pivot;
+    float    u0 = (float)FNAF_PERSP_ORG_X / (float)FNAF_PERSP_OBJ_W;
+    float    u1 = (float)(FNAF_PERSP_WIN_W - FNAF_PERSP_ORG_X) / (float)FNAF_PERSP_OBJ_W;
+    float    v0 = (float)FNAF_PERSP_ORG_Y / (float)FNAF_PERSP_OBJ_H;
+    float    v1 = (float)(FNAF_PERSP_WIN_H - FNAF_PERSP_ORG_Y) / (float)FNAF_PERSP_OBJ_H;
+    float    u_span = u1 - u0;
+    float    v_span = v1 - v0;
 
     if (object_height == 0u) {
         return;
     }
-    f_b = 1.0f - PERSP_ZOOM / (float)object_height;
 
-    for (x = 0u; x < render->target.width; x++) {
-        float u = ((float)x + 0.5f) / (float)render->target.width;
-        float a = u - 0.5f;
-        float f_c = 1.0f + (f_b - 1.0f) * kc * a * a;
+    f_b = 1.0f - PERSP_ZOOM / (float)FNAF_PERSP_OBJ_H;
+    pivot = (PERSP_CENTER_Y - (float)FNAF_PERSP_ORG_Y) / (float)FNAF_PERSP_OBJ_H;
 
-        if (f_c < 0.02f) {
-            f_c = 0.02f;
-        }
+    for (y = 0u; y < render->target.height; y++) {
+        float v = v0 + ((float)y + 0.5f) / (float)render->target.height * v_span;
 
-        for (y = 0u; y < render->target.height; y++) {
-            float    v = (float)y;
-            float    source_y = (v - centre_y) * f_c + centre_y;
-            int32_t  sample_y = (int32_t)source_y;
+        for (x = 0u; x < render->target.width; x++) {
+            float   u = u0 + ((float)x + 0.5f) / (float)render->target.width * u_span;
+            float   f_c = 1.0f + (f_b - 1.0f) * PERSP_CURVE * (u - 0.5f) * (u - 0.5f);
+            float   source_y = (v - pivot) * f_c + pivot;
+            float   capture_x = u * (float)source->width;
+            float   capture_y = source_y * (float)source->height;
+            int32_t x0 = (int32_t)capture_x;
+            int32_t y0 = (int32_t)capture_y;
+            float   fx = capture_x - (float)x0;
+            float   fy = capture_y - (float)y0;
+            uint8_t *target;
 
-            uint32_t source_x = pan + x;
-
-            if ((sample_y < 0) || (sample_y >= (int32_t)source->height)) {
+            if (f_c < 0.02f) {
+                f_c = 0.02f;
+            }
+            if ((x0 < 0) || (y0 < 0) ||
+                (x0 >= (int32_t)source->width) || (y0 >= (int32_t)source->height)) {
                 continue;
             }
-            if (source_x >= source->width) {
-                continue;
-            }
 
+            target = render->target.pixels +
+                (size_t)y * render->target.stride + (size_t)x * 4u;
+
+            /* The shader samples with linear filtering. */
             {
-                const uint8_t *pixel = source->pixels +
-                    (size_t)sample_y * source->stride + (size_t)source_x * 4u;
-                uint8_t *target = render->target.pixels +
-                    (size_t)y * render->target.stride + (size_t)x * 4u;
+                int      c;
+                uint32_t x1 = (uint32_t)x0 + 1u;
+                uint32_t y1 = (uint32_t)y0 + 1u;
+                uint32_t sx1 = (x1 < source->width) ? x1 : (uint32_t)x0;
+                uint32_t sy1 = (y1 < source->height) ? y1 : (uint32_t)y0;
 
-                target[0] = pixel[0];
-                target[1] = pixel[1];
-                target[2] = pixel[2];
+                for (c = 0; c < 3; c++) {
+                    float top = (float)source->pixels[
+                        (size_t)y0 * source->stride + (size_t)x0 * 4u + c] * (1.0f - fx) +
+                        (float)source->pixels[
+                        (size_t)y0 * source->stride + (size_t)sx1 * 4u + c] * fx;
+                    float bottom = (float)source->pixels[
+                        (size_t)sy1 * source->stride + (size_t)x0 * 4u + c] * (1.0f - fx) +
+                        (float)source->pixels[
+                        (size_t)sy1 * source->stride + (size_t)sx1 * 4u + c] * fx;
+                    float value = top * (1.0f - fy) + bottom * fy;
+
+                    if (value < 0.0f) {
+                        value = 0.0f;
+                    }
+                    if (value > 255.0f) {
+                        value = 255.0f;
+                    }
+                    target[c] = (uint8_t)value;
+                }
                 target[3] = 255u;
             }
         }
@@ -409,45 +452,47 @@ static void fnaf_render_office(fnaf_render *render, const fnaf_game *game) {
         fnaf_image scene;
         uint8_t  *pixels;
 
+        /* The capture is the 1280x720 window; the panorama is wider and
+         * the layers shift inside it. */
         pixels = (uint8_t *)fnaf_platform_alloc(
-            (size_t)FNAF_OFFICE_WIDTH * FNAF_FRAME_HEIGHT * 4u);
+            (size_t)FNAF_SCREEN_WIDTH * FNAF_FRAME_HEIGHT * 4u);
         if (pixels == NULL) {
             return;
         }
 
-        scene.width = FNAF_OFFICE_WIDTH;
+        scene.width = FNAF_SCREEN_WIDTH;
         scene.height = FNAF_FRAME_HEIGHT;
-        scene.stride = FNAF_OFFICE_WIDTH * 4u;
+        scene.stride = FNAF_SCREEN_WIDTH * 4u;
         scene.pixels = pixels;
         scene.opaque = 1;
 
-        fnaf_gfx_clear(&scene, fnaf_color_rgba(0u, 0u, 0u, 255u));
-        fnaf_render_draw_handle_to(&scene, render, background, 0, 0,
-                                   FNAF_OFFICE_WIDTH, FNAF_FRAME_HEIGHT);
-        fnaf_render_draw_to(&scene, render, fan, 868, 400);
-        fnaf_render_draw_to(&scene, render, left_image, 72, -1);
-        fnaf_render_draw_to(&scene, render, right_image, 1270, -2);
-        fnaf_render_draw_to(&scene, render, left_panel, 48, 390);
-        fnaf_render_draw_to(&scene, render, right_panel, 1546, 400);
+        /*
+         * The scene layers shift with the pan, the way the reference draws
+         * them: the panorama is 1600 pixels wide and the window is 1280.
+         */
+        {
+            int32_t pan = (int32_t)render->pan_x;
 
-        /* Golden Freddy, slumped in the office. */
-        if (render->golden_freddy_in_office) {
-            fnaf_render_draw_to(&scene, render, FNAF_IMG_GOLDEN_FREDDY, 660, 478);
+            fnaf_gfx_clear(&scene, fnaf_color_rgba(0u, 0u, 0u, 255u));
+            fnaf_render_draw_handle_to(&scene, render, background, -pan, 0,
+                                       FNAF_OFFICE_WIDTH, FNAF_FRAME_HEIGHT);
+            fnaf_render_draw_to(&scene, render, fan, 868 - pan, 400);
+            fnaf_render_draw_to(&scene, render, left_image, 72 - pan, -1);
+            fnaf_render_draw_to(&scene, render, right_image, 1270 - pan, -2);
+            fnaf_render_draw_to(&scene, render, left_panel, 48 - pan, 390);
+            fnaf_render_draw_to(&scene, render, right_panel, 1546 - pan, 400);
+
+            /* Golden Freddy, slumped in the office. */
+            if (render->golden_freddy_in_office) {
+                fnaf_render_draw_to(&scene, render, FNAF_IMG_GOLDEN_FREDDY, 660 - pan, 478);
+            }
         }
 
         /*
          * The office is a 1600 pixel panorama seen through a 1280 pixel
          * window, which the player pans with the mouse.
          */
-        {
-            uint32_t pan = (uint32_t)((render->look_dir * 0.5f + 0.5f) *
-                                       (float)FNAF_OFFICE_PAN);
-
-            if (pan > FNAF_OFFICE_PAN) {
-                pan = FNAF_OFFICE_PAN;
-            }
-            fnaf_render_perspective(render, &scene, FNAF_FRAME_HEIGHT, pan);
-        }
+        fnaf_render_perspective(render, &scene, FNAF_FRAME_HEIGHT);
 
         fnaf_platform_free(pixels);
     }
@@ -686,6 +731,25 @@ void fnaf_render_frame(fnaf_render *render, const fnaf_game *game) {
     int monitor_up = fnaf_cameras_is_monitor_up(cameras);
 
     render->frame_counter++;
+
+    /*
+     * The pan follows the look direction: 120 pixels per second in the slow
+     * zone and 300 in the fast one, the way the original's pan follower
+     * works. It starts at the left edge, so the night begins looking at the
+     * left door.
+     */
+    {
+        float speed = ((render->look_dir > 0.5f) || (render->look_dir < -0.5f))
+            ? 300.0f : 120.0f;
+
+        render->pan_x += render->look_dir * speed * (1.0f / 60.0f);
+        if (render->pan_x < 0.0f) {
+            render->pan_x = 0.0f;
+        }
+        if (render->pan_x > (float)FNAF_OFFICE_PAN) {
+            render->pan_x = (float)FNAF_OFFICE_PAN;
+        }
+    }
 
     /* The state machine of the office effects. */
     if (render->previous_monitor && !monitor_up) {

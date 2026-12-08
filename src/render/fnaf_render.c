@@ -190,6 +190,10 @@ static const int16_t g_cam_map_btn_y[11] = { 353, 409, 487, 603, 643, 585,  604,
 
 /* Perspective table (precomputed fC per column) */
 static float g_persp_fc[1280];
+/* Per-column linear coefficients for src row computation:
+ *   sy = (int)(y * k1 + k2)   where k1 = f_c, k2 = pivot*720*(1-f_c) + 0.5f */
+static float g_persp_k1[1280];
+static float g_persp_k2[1280];
 static int   g_persp_inited = 0;
 
 /* Temporary scene buffer for perspective warp (1280x720 BGRA8). */
@@ -307,6 +311,7 @@ static int fnaf_anim_frame(float speed, float time, int frame_count, int loop) {
 /* Precompute the perspective fC table for all 1280 columns. */
 static void fnaf_render_perspective_init(void) {
     float f_b = 1.0f - PERSP_ZOOM / PERSP_OBJ_H;
+    float pivot = (PERSP_CENTER_Y - PERSP_OBJ_X) / PERSP_OBJ_H;
     float u0 = (float)PERSP_OBJ_X / (float)PERSP_OBJ_W;
     float u1 = (float)(PERSP_WIN_W - PERSP_OBJ_X) / (float)PERSP_OBJ_W;
     float u_span = u1 - u0;
@@ -316,6 +321,9 @@ static void fnaf_render_perspective_init(void) {
         float f_c = 1.0f + (f_b - 1.0f) * PERSP_CURVE * a * a;
         if (f_c < 0.02f) f_c = 0.02f;
         g_persp_fc[x] = f_c;
+        /* Precompute linear coefficients: sy = round(y * f_c + pivot*720*(1-f_c)) */
+        g_persp_k1[x] = f_c;
+        g_persp_k2[x] = pivot * 720.0f * (1.0f - f_c) + 0.5f;
     }
     g_persp_inited = 1;
 }
@@ -327,28 +335,27 @@ static void fnaf_render_perspective_init(void) {
  *   fC(x)  = max(0.02, 1 + (fB-1)*curve*(u-0.5)^2)
  *   src.y  = (v - pivot)*fC + pivot          (v = obj-normalized y, pivot=0.5)
  *   The scene is captured to 1280x720, then warped back through this shader.
+ *
+ * Per-column linear form: sy = (int)(y * k1 + k2), with k1 = f_c,
+ * k2 = pivot*720*(1-f_c) + 0.5f — precomputed in fnaf_render_perspective_init.
  */
 static void fnaf_render_perspective(fnaf_render *render) {
     if (!g_persp_inited) return;
 
-    float pivot = (PERSP_CENTER_Y - PERSP_OBJ_X) / PERSP_OBJ_H;
     uint32_t stride = render->target.stride;
+    const uint8_t *src_base = g_scene_buffer;
 
     for (uint32_t y = 0; y < 720; ++y) {
-        /* Normalize captured image y to [0, 1] before applying the
-         * perspective curve (pivot is in normalized space). */
-        float v_norm = (float)y / 720.0f;
+        float yf = (float)y;
         uint8_t *dst_row = render->target.pixels + (size_t)y * stride;
         for (uint32_t x = 0; x < 1280; ++x) {
-            float f_c = g_persp_fc[x];
-            float src_y_norm = (v_norm - pivot) * f_c + pivot;
-            int sy = (int)(src_y_norm * 720.0f + 0.5f);
-            if (sy < 0 || sy >= 720) {
+            int sy = (int)(yf * g_persp_k1[x] + g_persp_k2[x]);
+            if (sy < 0 || (uint32_t)sy >= 720u) {
                 dst_row[x*4+0] = 0; dst_row[x*4+1] = 0;
                 dst_row[x*4+2] = 0; dst_row[x*4+3] = 255;
                 continue;
             }
-            const uint8_t *sp = g_scene_buffer + (size_t)sy * stride + (size_t)x * 4u;
+            const uint8_t *sp = src_base + (size_t)sy * stride + (size_t)x * 4u;
             dst_row[x*4+0] = sp[0];
             dst_row[x*4+1] = sp[1];
             dst_row[x*4+2] = sp[2];
@@ -859,9 +866,6 @@ static void fnaf_render_cameras(fnaf_render *render, const fnaf_game *game,
     }
 
     /* Draw into g_scene_buffer then perspective-warp (same as office). */
-    fnaf_memcpy(g_scene_buffer, render->target.pixels,
-                (size_t)render->target.height * render->target.stride);
-
     {
         fnaf_image scene_img;
         scene_img.width = 1280;
@@ -900,8 +904,6 @@ static void fnaf_render_cameras(fnaf_render *render, const fnaf_game *game,
     }
 
     /* Copy back and warp. */
-    fnaf_memcpy(render->target.pixels, g_scene_buffer,
-                (size_t)render->target.height * render->target.stride);
     fnaf_render_perspective(render);
 
     /* Layer 2: animated static (monitor only). */
@@ -974,9 +976,6 @@ static void fnaf_render_power_out(fnaf_render *render, const fnaf_game *game) {
     }
 
     /* Draw into g_scene_buffer then perspective-warp. */
-    fnaf_memcpy(g_scene_buffer, render->target.pixels,
-                (size_t)render->target.height * render->target.stride);
-
     {
         fnaf_image scene_img;
         scene_img.width = 1280;
@@ -995,8 +994,6 @@ static void fnaf_render_power_out(fnaf_render *render, const fnaf_game *game) {
                               0, 0, c_white);
     }
 
-    fnaf_memcpy(render->target.pixels, g_scene_buffer,
-                (size_t)render->target.height * render->target.stride);
     fnaf_render_perspective(render);
 
     /* HUD stays, dimmed. Power reads 0. */
@@ -1065,9 +1062,6 @@ static void fnaf_render_jumpscare(fnaf_render *render, fnaf_animatronic_id anim,
 
     /* Scare frames are 1600x720 room images on layer 0, warped through
      * perspective (drawn at -160 x offset so the face fills the screen). */
-    fnaf_memcpy(g_scene_buffer, render->target.pixels,
-                (size_t)render->target.height * render->target.stride);
-
     {
         fnaf_image scene_img;
         scene_img.width = 1280;
@@ -1085,8 +1079,6 @@ static void fnaf_render_jumpscare(fnaf_render *render, fnaf_animatronic_id anim,
         }
     }
 
-    fnaf_memcpy(render->target.pixels, g_scene_buffer,
-                (size_t)render->target.height * render->target.stride);
     fnaf_render_perspective(render);
 }
 

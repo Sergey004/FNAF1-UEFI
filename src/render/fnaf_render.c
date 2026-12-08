@@ -334,7 +334,7 @@ static void fnaf_render_perspective(fnaf_render *render) {
         for (uint32_t x = 0; x < 1280; ++x) {
             float f_c = g_persp_fc[x];
             float src_y = (v - pivot) * f_c + pivot;
-            if (src_y < 0.0f || src_y >= 754.0f) {
+            if (src_y < 0.0f || src_y >= 720.0f) {
                 dst_row[x*4+0] = 0; dst_row[x*4+1] = 0;
                 dst_row[x*4+2] = 0; dst_row[x*4+3] = 255;
                 continue;
@@ -772,14 +772,15 @@ static float fnaf_render_camera_pan(float time) {
 }
 
 /* Render the camera monitor view. */
-static void fnaf_render_cameras(fnaf_render *render, const fnaf_game *game) {
+static void fnaf_render_cameras(fnaf_render *render, const fnaf_game *game,
+                                 int monitor_just_came_up) {
     const fnaf_camera_system *cams = fnaf_game_get_cameras(game);
     fnaf_camera_id cam = fnaf_cameras_get_current_camera(cams);
     int feed = CAMFEED_NONE;
     float cam_pan = fnaf_render_camera_pan(render->time);
 
     /* Tablet raise sequence (plays when monitor first comes up). */
-    if (!render->previous_monitor) {
+    if (monitor_just_came_up) {
         render->raise_active = 1;
         render->raise_frame = 0;
         render->flash_frame = 0;
@@ -1282,11 +1283,15 @@ void fnaf_render_frame(fnaf_render *render, const fnaf_game *game) {
     const fnaf_camera_system *cams = fnaf_game_get_cameras(game);
     fnaf_game_state state = fnaf_game_get_state(game);
     int monitor_up = fnaf_cameras_is_monitor_up(cams);
+    int was_monitor_up = render->previous_monitor;
 
     render->frame_counter++;
 
-    /* Office effect state machine. */
-    if (render->previous_monitor && !monitor_up) {
+    /* Office effect state machine — uses the OLD previous_monitor value
+     * so edge detection works correctly. previous_monitor is updated at
+     * the end of this function, after the state-specific renderers have
+     * had a chance to see the transition. */
+    if (was_monitor_up && !monitor_up) {
         render->wipe_active = 1;
         render->wipe_frame = 0;
         render->raise_active = 0;
@@ -1294,7 +1299,6 @@ void fnaf_render_frame(fnaf_render *render, const fnaf_game *game) {
         /* Roll "random for pic" = Random(100)+1 when monitor drops. */
         render->golden_roll = 1 + (int)(render->frame_counter % 100);
     }
-    render->previous_monitor = monitor_up;
 
     if (render->wipe_active) {
         render->wipe_frame++;
@@ -1333,7 +1337,7 @@ void fnaf_render_frame(fnaf_render *render, const fnaf_game *game) {
 
     case FNAF_STATE_PLAYING:
         if (monitor_up) {
-            fnaf_render_cameras(render, game);
+            fnaf_render_cameras(render, game, was_monitor_up);
         } else {
             fnaf_render_office(render, game);
         }
@@ -1363,6 +1367,8 @@ void fnaf_render_frame(fnaf_render *render, const fnaf_game *game) {
     default:
         break;
     }
+
+    render->previous_monitor = monitor_up;
 }
 
 void fnaf_render_play_jumpscare_sound(fnaf_animatronic_id anim) {

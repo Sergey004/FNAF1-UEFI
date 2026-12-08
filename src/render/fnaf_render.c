@@ -26,6 +26,8 @@
 #include "../../core/include/fnaf_libc.h"
 #include "../platform/platform.h"
 
+#include <emmintrin.h>
+
 /* ------------------------------------------------------------------ */
 /* Per-frame timing instrumentation                                   */
 /* ------------------------------------------------------------------ */
@@ -421,18 +423,22 @@ static void fnaf_render_perspective(fnaf_render *render) {
     for (uint32_t y = 0; y < 720; ++y) {
         float yf = (float)y;
         uint8_t *dst_row = render->target.pixels + (size_t)y * stride;
-        for (uint32_t x = 0; x < 1280; ++x) {
-            int sy = (int)(yf * g_persp_k1[x] + g_persp_k2[x]);
-            if (sy < 0 || (uint32_t)sy >= 720u) {
-                dst_row[x*4+0] = 0; dst_row[x*4+1] = 0;
-                dst_row[x*4+2] = 0; dst_row[x*4+3] = 255;
-                continue;
+        /* Process 4 columns at a time with SSE2 stores.
+         * Source reads are scattered (different rows per column),
+         * but destination writes are contiguous — vectorize stores. */
+        for (uint32_t x = 0; x < 1280; x += 4u) {
+            uint32_t pixels[4];
+            for (int i = 0; i < 4; i++) {
+                int sy = (int)(yf * g_persp_k1[x + (uint32_t)i] + g_persp_k2[x + (uint32_t)i]);
+                if (sy >= 0 && (uint32_t)sy < 720u) {
+                    const uint8_t *sp = src_base + (size_t)sy * stride + (size_t)(x + (uint32_t)i) * 4u;
+                    fnaf_memcpy(&pixels[i], sp, 4u);
+                } else {
+                    pixels[i] = 0xFF000000u; /* black, alpha=255 */
+                }
             }
-            const uint8_t *sp = src_base + (size_t)sy * stride + (size_t)x * 4u;
-            dst_row[x*4+0] = sp[0];
-            dst_row[x*4+1] = sp[1];
-            dst_row[x*4+2] = sp[2];
-            dst_row[x*4+3] = sp[3];
+            __m128i v = _mm_loadu_si128((const __m128i *)(const void *)pixels);
+            _mm_storeu_si128((__m128i *)(void *)(dst_row + x * 4u), v);
         }
     }
     fnaf_timing_record(FNAF_TIMING_PERSPECTIVE, fnaf_platform_tsc() - tsc_start);

@@ -9,6 +9,7 @@
 #define FNAF_RENDER_H
 
 #include "../core/include/fnaf_game.h"
+#include "../core/include/fnaf_menu.h"
 #include "../core/include/fnaf_pak.h"
 #include "../gfx/include/fnaf_gfx.h"
 #include "fnaf_textures.h"
@@ -53,6 +54,14 @@ void fnaf_render_init(fnaf_render *render, fnaf_texture_cache *textures);
 
 /* Draw a frame for the given game state. */
 void fnaf_render_frame(fnaf_render *render, const fnaf_game *game);
+
+/* Shell screens (owned by the shell, not by the game logic). */
+void fnaf_render_disclaimer(fnaf_render *render, int blink_on);
+void fnaf_render_title(fnaf_render *render, const fnaf_menu *menu,
+                        int has_save, int stars);
+void fnaf_render_intro_ad(fnaf_render *render);
+void fnaf_render_customize(fnaf_render *render,
+                           const int32_t levels[4], int32_t sel);
 
 /* The colour the screen is cleared with for the given state. */
 fnaf_color fnaf_render_clear_color(const fnaf_game *game);

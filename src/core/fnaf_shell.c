@@ -269,7 +269,35 @@ void fnaf_shell_run(fnaf_shell *shell, fnaf_game *game, fnaf_pak *pak) {
         /* Draw. */
         render.look_dir = fnaf_input_map_get_look_dir(&input);
         render.time += 1.0f / 60.0f;
-        fnaf_render_frame(&render, game);
+
+        /* Shell screens are rendered by the shell, not by the game.
+         * The game state is never MENU/DISCLAIMER/INTRO_AD/CUSTOMIZE —
+         * those are owned by the shell, exactly as in the reference. */
+        int stars = 0;
+        if (shell->menu.last_completed_night > 0) stars = 1;
+        if (shell->menu.last_completed_night > 1) stars = 2;
+        if (shell->menu.last_completed_night > 2) stars = 3;
+
+        switch (shell->screen) {
+        case FNAF_SHELL_DISCLAIMER:
+            fnaf_render_disclaimer(&render,
+                ((int)(render.time * 2.0f)) % 2 == 0);
+            break;
+        case FNAF_SHELL_MENU:
+            fnaf_render_title(&render, &shell->menu,
+                shell->menu.has_save, stars);
+            break;
+        case FNAF_SHELL_INTRO_AD:
+            fnaf_render_intro_ad(&render);
+            break;
+        case FNAF_SHELL_CUSTOMIZE:
+            fnaf_render_customize(&render,
+                shell->customize_levels, shell->customize_selection);
+            break;
+        default:
+            fnaf_render_frame(&render, game);
+            break;
+        }
 
         /* Mix and submit audio. */
         if (fnaf_platform_audio_available()) {

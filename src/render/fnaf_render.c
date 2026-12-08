@@ -281,6 +281,13 @@ static void fnaf_render_draw_frame(fnaf_render *render, int handle,
     }
 }
 
+/* Fill a solid rectangle. */
+static void fnaf_render_fill_rect(fnaf_render *render, float x, float y,
+                                   float w, float h, fnaf_color color) {
+    fnaf_gfx_fill_rect(&render->target, (int32_t)x, (int32_t)y,
+                       (uint32_t)w, (uint32_t)h, color);
+}
+
 /* Clickteam animation frame: CfAnimFrame(speed, time, frameCount, loop).
  * Frame duration = (100/speed)/60 seconds. */
 static int fnaf_anim_frame(float speed, float time, int frame_count, int loop) {
@@ -433,6 +440,14 @@ static const strip_glyph_t g_strip_hudpower_g[14] = {
     {147,18,22},{148,18,22},{150,18,22},{186,18,22}
 };
 static const sprite_strip_t g_strip_hudpower = { g_strip_hudpower_g, 14, 1, 0 };
+
+/* NIGHT: 556-569, 35x75 — AI counter font */
+static const strip_glyph_t g_strip_night_g[14] = {
+    {556,35,75},{557,35,75},{558,35,75},{559,35,75},{560,35,75},
+    {561,35,75},{562,35,75},{563,35,75},{564,35,75},{565,35,75},
+    {566,35,75},{567,35,75},{568,35,75},{569,35,75}
+};
+static const sprite_strip_t g_strip_night = { g_strip_night_g, 14, 1, 0 };
 
 /* ------------------------------------------------------------------ */
 /* Static overlay                                                     */
@@ -1101,7 +1116,7 @@ static void fnaf_render_game_over(fnaf_render *render) {
                            (1280.0f - 206.0f) * 0.5f, 300.0f, 206.0f, 27.0f);
 }
 
-static void fnaf_render_intro_ad(fnaf_render *render) {
+void fnaf_render_intro_ad(fnaf_render *render) {
     fnaf_render_draw_frame(render, FNAF_IMG_INTRO_AD, 0.0f, 0.0f,
                            1280.0f, 720.0f);
 }
@@ -1110,11 +1125,143 @@ static void fnaf_render_intro_ad(fnaf_render *render) {
 /* Title menu / disclaimer                                            */
 /* ------------------------------------------------------------------ */
 
-static void fnaf_render_disclaimer(fnaf_render *render, int blink_on) {
+void fnaf_render_disclaimer(fnaf_render *render, int blink_on) {
     /* Warning text img_605 at instance (388,242), hotspot (-38,-7). */
     fnaf_render_draw_instance(render, 605, 388.0f, 242.0f, 0);
     if (blink_on) {
         /* "PRESS START" — text not available in freestanding port; skip. */
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Title menu — exact port of GameRender::RenderTitle                   */
+/* ------------------------------------------------------------------ */
+
+void fnaf_render_title(fnaf_render *render, const fnaf_menu *menu,
+                               int has_save, int stars) {
+    /* Background with rare lit flickers (1% each: imgs 440/441/442). */
+    int bg = FNAF_IMG_MENU_BG;
+    unsigned bw = (unsigned)(render->time / 0.08f);
+    unsigned bg_roll = (bw * 2654435761u + 0x9E3779B9u) % 100u;
+    if (bg_roll == 99) bg = 442;
+    else if (bg_roll == 98) bg = 441;
+    else if (bg_roll == 97) bg = 440;
+
+    /* Lamp alpha re-rolls every 300 ms */
+    unsigned lw = (unsigned)(render->time / 0.3f);
+    int lamp_coeff = (int)((lw * 2654435761u + 0x9E3779B9u) % 250u);
+    uint32_t lamp_alpha = (uint32_t)(255 - lamp_coeff);
+    fnaf_color tint = { 255, 255, 255, (uint8_t)lamp_alpha };
+    const fnaf_image *bg_img = fnaf_render_texture(render, bg);
+    if (bg_img) {
+        fnaf_gfx_blit(&render->target, bg_img, 0, 0, bg_img->width, bg_img->height,
+                      0, 0, tint);
+    }
+
+    /* Animated static overlay (re-rolls alpha every 90 ms). */
+    unsigned sw = (unsigned)(render->time / 0.09f);
+    int s_coeff = 50 + (int)((sw * 2654435761u + 0x9E3779B9u) % 100u);
+    fnaf_render_draw_static_overlay(render, (255 - s_coeff) / 255.0f);
+
+    /* Blip flash band (title "blip flash 2"). */
+    unsigned win = (unsigned)(render->time / 0.3f);
+    if ((win * 2654435761u + 0x9E3779B9u) % 3u == 1) {
+        static const int band_seq[8] = { 430, 435, 436, 434, 438, 439, 437, 22 };
+        int fi = (int)(render->time * 6.0f) % 8;
+        unsigned aw = (unsigned)(render->time / 0.08f);
+        int coeff = 100 + (int)((aw * 2654435761u + 0x9E3779B9u) % 100u);
+        uint32_t a = (uint32_t)((255 - coeff)) << 24;
+        fnaf_color btint = { 255, 255, 255, (uint8_t)(a >> 24) };
+        fnaf_gfx_blit(&render->target,
+                      fnaf_render_texture(render, band_seq[fi]),
+                      0, 0, 1280, 720, 0, 0, btint);
+    }
+
+    /* Logo + static labels. */
+    fnaf_render_draw_instance(render, FNAF_IMG_MENU_LOGO, 172.0f, 68.0f, 0);
+    fnaf_render_draw_instance(render, FNAF_IMG_COPYRIGHT, 1044.0f, 686.0f, 0);
+    fnaf_render_draw_instance(render, FNAF_IMG_VERSION, 26.0f, 682.0f, 0);
+
+    /* Menu entries. */
+    int sel = menu->selection;
+    fnaf_render_draw_instance(render, FNAF_IMG_MENU_NEW_GAME, 275.0f, 420.0f, 0);
+    if (has_save) fnaf_render_draw_instance(render, FNAF_IMG_MENU_CONTINUE, 275.0f, 492.0f, 0);
+    if (menu->unlocked_night >= 6) fnaf_render_draw_instance(render, FNAF_IMG_SIXTH_NIGHT, 285.0f, 571.0f, 0);
+    if (menu->unlocked_night >= 7) fnaf_render_draw_instance(render, FNAF_IMG_CUSTOM_NIGHT, 324.0f, 639.0f, 0);
+
+    /* Stars for completed nights. */
+    static const float star_x[3] = { 200.0f, 277.0f, 352.0f };
+    for (int i = 0; i < stars && i < 3; ++i) {
+        fnaf_render_draw_instance(render, FNAF_IMG_MENU_STAR, star_x[i], 338.0f, 0);
+    }
+
+    /* "Night" word + selected night number (XSMALL digits). */
+    if (has_save) {
+        fnaf_render_draw_instance(render, FNAF_IMG_NIGHT_WORD, 174.0f, 512.0f, 0);
+        char nb[16];
+        fnaf_snprintf(nb, sizeof(nb), "%d", menu->selected_night);
+        float nw = measure_strip_text(&g_strip_xsmall, nb, 1.0f);
+        draw_strip_text(render, &g_strip_xsmall, 263.0f - nw, 518.0f, nb, c_white, 1.0f);
+    }
+
+    /* ">>" cursor beside the active row. */
+    float ay = 420.0f;
+    if (sel == 1 && has_save) ay = 492.0f;
+    else if (sel == 1) ay = 420.0f;
+    int blink = ((int)(render->time * 2.0f)) % 2 == 0;
+    if (blink && sel != 2) {
+        fnaf_render_draw_instance(render, 450, 132.0f, ay, 0);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Night 7 customize screen — exact port of GameRender::RenderCustomize */
+/* ------------------------------------------------------------------ */
+
+void fnaf_render_customize(fnaf_render *render,
+                                   const int32_t levels[4], int32_t sel) {
+    if (!render) return;
+
+    fnaf_render_draw_instance(render, 524, 448.0f, 29.0f, 0);   // "Custom Night" heading
+    fnaf_render_draw_instance(render, 527, 118.0f, 187.0f, 0);  // Freddy panel
+    fnaf_render_draw_instance(render, 528, 403.0f, 187.0f, 0);  // Bonnie panel
+    fnaf_render_draw_instance(render, 529, 682.0f, 187.0f, 0);  // Chica panel
+    fnaf_render_draw_instance(render, 536, 957.0f, 187.0f, 0);  // Foxy panel
+    fnaf_render_draw_instance(render, 537, 118.0f, 425.0f, 0);  // name plates
+    fnaf_render_draw_instance(render, 537, 402.0f, 425.0f, 0);
+    fnaf_render_draw_instance(render, 537, 684.0f, 425.0f, 0);
+    fnaf_render_draw_instance(render, 537, 960.0f, 425.0f, 0);
+    fnaf_render_draw_instance(render, 531, 140.0f, 108.0f, 0);  // captions
+    fnaf_render_draw_instance(render, 535, 425.0f, 108.0f, 0);
+    fnaf_render_draw_instance(render, 533, 714.0f, 108.0f, 0);
+    fnaf_render_draw_instance(render, 534, 1004.0f, 108.0f, 0);
+    fnaf_render_draw_instance(render, 593, 116.0f, 654.0f, 0);  // hint strip
+    fnaf_render_draw_instance(render, 530, 1044.0f, 603.0f, 0); // START
+
+    static const float rx[4] = { 311.0f, 593.0f, 876.0f, 1154.0f };
+    static const float lx[4] = { 122.0f, 406.0f, 690.0f, 969.0f };
+    for (int32_t i = 0; i < 4; ++i) {
+        fnaf_render_draw_instance(render, 541, rx[i], 470.0f, 0);   // "+" arrows
+        fnaf_render_draw_instance(render, 542, lx[i], 470.0f, 0);   // "-" arrows
+    }
+
+    static const float nx[4] = { 267, 550, 832, 1112 };
+    char nb[8];
+    for (int32_t i = 0; i < 4; ++i) {
+        fnaf_snprintf(nb, sizeof(nb), "%d", levels[i]);
+        draw_strip_text(render, &g_strip_night, nx[i], 532, nb, c_white, 1.0f);
+    }
+
+    if (sel >= 0 && sel < 4) {
+        static const float cx[4] = { 104, 389, 668, 943 };
+        fnaf_render_fill_rect(render, cx[sel], 180.0f, 254.0f, 6.0f,
+                              (fnaf_color){0x30, 0xFF, 0xFF, 0xFF});
+        fnaf_render_fill_rect(render, cx[sel], 620.0f, 254.0f, 6.0f,
+                              (fnaf_color){0x30, 0xFF, 0xFF, 0xFF});
+        fnaf_render_fill_rect(render, cx[sel], 180.0f, 6.0f, 446.0f,
+                              (fnaf_color){0x30, 0xFF, 0xFF, 0xFF});
+        fnaf_render_fill_rect(render, cx[sel] + 248.0f, 180.0f, 6.0f, 446.0f,
+                              (fnaf_color){0x30, 0xFF, 0xFF, 0xFF});
     }
 }
 

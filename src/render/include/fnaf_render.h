@@ -1,0 +1,61 @@
+/*
+ * fnaf_render.h - the renderer.
+ *
+ * The renderer draws the office view and the camera view into the frame
+ * buffer of the platform layer. The asset names and the layout follow the
+ * reference project's GameRender.
+ */
+#ifndef FNAF_RENDER_H
+#define FNAF_RENDER_H
+
+#include "../core/include/fnaf_game.h"
+#include "../core/include/fnaf_pak.h"
+#include "../gfx/include/fnaf_gfx.h"
+#include "fnaf_textures.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The screen size of the game. */
+#define FNAF_SCREEN_WIDTH  1280
+#define FNAF_SCREEN_HEIGHT 720
+
+/* The office scene is 1600 pixels wide and is shown through a window. */
+#define FNAF_OFFICE_WIDTH  1600
+#define FNAF_OFFICE_PAN    320
+
+typedef struct {
+    fnaf_texture_cache *textures;
+    fnaf_image          target;
+    float               look_dir;      /* -1 to 1 */
+    float               time;          /* the seconds since the start */
+    int                 frame_counter;
+    int                 previous_camera;
+    int                 previous_monitor;
+    int                 golden_roll;
+    int                 feed_roll;
+    int                 golden_freddy_in_office;
+    int                 phone_playing;
+
+    /* The office effects. */
+    int                 wipe_active;
+    int                 wipe_frame;
+    int                 raise_active;
+    int                 flash_frame;
+} fnaf_render;
+
+/* Set the renderer up. */
+void fnaf_render_init(fnaf_render *render, fnaf_texture_cache *textures);
+
+/* Draw a frame for the given game state. */
+void fnaf_render_frame(fnaf_render *render, const fnaf_game *game);
+
+/* The colour the screen is cleared with for the given state. */
+fnaf_color fnaf_render_clear_color(const fnaf_game *game);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* FNAF_RENDER_H */

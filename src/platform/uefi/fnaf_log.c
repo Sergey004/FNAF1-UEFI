@@ -13,7 +13,7 @@
 
 #include <stdarg.h>
 #include <stdint.h>
-#include "fnaf_libc.h"
+#include "../../core/include/fnaf_libc.h"
 
 #define FNAF_LOG_RING_BYTES (2u * 1024u * 1024u)
 

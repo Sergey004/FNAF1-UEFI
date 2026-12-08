@@ -314,18 +314,38 @@ int fnaf_platform_poll_input(fnaf_input_event *events, int max_events,
     return count;
 }
 
+/*
+ * The open files, so that the handle stays a small number: a pointer does
+ * not fit into an int on a 64-bit host.
+ */
+#define FNAF_HOST_MAX_FILES 16
+static FILE *g_files[FNAF_HOST_MAX_FILES];
+
 int fnaf_platform_file_open(const char *path) {
     FILE *file = fopen(path, "rb");
+    int   i;
 
     if (file == NULL) {
         return -1;
     }
-    return (int)(intptr_t)file;
+    for (i = 0; i < FNAF_HOST_MAX_FILES; i++) {
+        if (g_files[i] == NULL) {
+            g_files[i] = file;
+            return i;
+        }
+    }
+    fclose(file);
+    return -1;
 }
 
 int64_t fnaf_platform_file_read(int handle, void *dst, size_t bytes, uint64_t offset) {
-    FILE   *file = (FILE *)(intptr_t)handle;
+    FILE   *file;
     size_t  read_bytes;
+
+    if ((handle < 0) || (handle >= FNAF_HOST_MAX_FILES)) {
+        return -1;
+    }
+    file = g_files[handle];
 
     if (file == NULL) {
         return -1;
@@ -338,8 +358,13 @@ int64_t fnaf_platform_file_read(int handle, void *dst, size_t bytes, uint64_t of
 }
 
 int64_t fnaf_platform_file_write(int handle, const void *src, size_t bytes, uint64_t offset) {
-    FILE   *file = (FILE *)(intptr_t)handle;
+    FILE   *file;
     size_t  written;
+
+    if ((handle < 0) || (handle >= FNAF_HOST_MAX_FILES)) {
+        return -1;
+    }
+    file = g_files[handle];
 
     if (file == NULL) {
         return -1;
@@ -352,10 +377,12 @@ int64_t fnaf_platform_file_write(int handle, const void *src, size_t bytes, uint
 }
 
 void fnaf_platform_file_close(int handle) {
-    FILE *file = (FILE *)(intptr_t)handle;
-
-    if (file != NULL) {
-        fclose(file);
+    if ((handle < 0) || (handle >= FNAF_HOST_MAX_FILES)) {
+        return;
+    }
+    if (g_files[handle] != NULL) {
+        fclose(g_files[handle]);
+        g_files[handle] = NULL;
     }
 }
 

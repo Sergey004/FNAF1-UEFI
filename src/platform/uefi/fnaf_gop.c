@@ -18,7 +18,7 @@
 
 #include "fnaf_gop.h"
 #include "fnaf_log.h"
-#include "fnaf_libc.h"
+#include "../../core/include/fnaf_libc.h"
 #include "fnaf_mem.h"
 
 #include <stdint.h>

@@ -11,16 +11,19 @@
 
 #include "../platform.h"
 
+#include "../../core/include/fnaf_libc.h"
+#include "../../core/include/fnaf_pak.h"
+#include "../../core/include/fnaf_shell.h"
 #include "fnaf_file.h"
 #include "fnaf_gop.h"
 #include "fnaf_input.h"
-#include "fnaf_libc.h"
+#include "../../core/include/fnaf_libc.h"
 #include "fnaf_log.h"
 #include "fnaf_mem.h"
 #include "fnaf_time.h"
 
 #include <stdint.h>
-#include "fnaf_libc.h"
+#include "../../core/include/fnaf_libc.h"
 
 /* ------------------------------------------------------------------ */
 /* State                                                               */
@@ -280,10 +283,26 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
     fnaf_log_write("BOOT: platform ready");
     fnaf_log_flush();
 
-    /* The game loop lives in src/core; it is entered through the same
-     * entry point that the host backend uses. */
-    extern void fnaf_game_run(void);
-    fnaf_game_run();
+    /* The data. The pak sits next to the boot image. */
+    {
+        fnaf_pak  pak;
+        fnaf_game game;
+        fnaf_shell shell;
+
+        if (fnaf_pak_open(&pak, "fnaf1.pak") != 0) {
+            fnaf_platform_fatal("The game data (fnaf1.pak) could not be opened.");
+            fnaf_gop_shutdown();
+            return EFI_NOT_FOUND;
+        }
+        fnaf_log_printf("BOOT: the pak holds %u textures and %u sounds",
+                        (unsigned)pak.texture_count, (unsigned)pak.sound_count);
+
+        fnaf_shell_init(&shell);
+        fnaf_memset(&game, 0, sizeof(game));
+        fnaf_shell_run(&shell, &game, &pak);
+
+        fnaf_pak_close(&pak);
+    }
 
     fnaf_log_write("BOOT: game finished, shutting down");
     fnaf_gop_shutdown();

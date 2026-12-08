@@ -10,7 +10,7 @@
 #include <Protocol/SimpleFileSystem.h>
 
 #include "fnaf_file.h"
-#include "fnaf_libc.h"
+#include "../../core/include/fnaf_libc.h"
 #include "fnaf_log.h"
 #include "fnaf_uefi.h"
 

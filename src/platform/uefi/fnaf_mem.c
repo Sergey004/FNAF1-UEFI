@@ -23,7 +23,7 @@
 #include "fnaf_mem.h"
 
 #include <stdint.h>
-#include "fnaf_libc.h"
+#include "../../core/include/fnaf_libc.h"
 
 #define FNAF_MEM_MAX_ALIGN 64u
 #define FNAF_MEM_ARENA_MIN (64u * 1024u)

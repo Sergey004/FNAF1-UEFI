@@ -54,8 +54,8 @@ mkdir -p "$ESP_DIR/EFI/BOOT" "$ESP_DIR/drivers"
 cp "$BUILD_DIR/BOOTX64.EFI" "$ESP_DIR/EFI/BOOT/BOOTX64.EFI"
 
 if [ -f "$PAK" ]; then
-    mkdir -p "$ESP_DIR/fnaf1"
-    cp "$PAK" "$ESP_DIR/fnaf1/fnaf1.pak"
+    # The game looks for the pak next to its own image.
+    cp "$PAK" "$ESP_DIR/EFI/BOOT/fnaf1.pak"
     echo "pak: $PAK"
 else
     echo "pak not found at $PAK; the game will report the missing data" >&2
@@ -77,6 +77,9 @@ QEMU_ARGS=(
     -serial mon:stdio
     -no-reboot
     -nic none
+    # The USB tablet gives the firmware a real absolute pointer.
+    -usb
+    -device usb-tablet
 )
 
 if [ "$HEADLESS" -eq 1 ]; then

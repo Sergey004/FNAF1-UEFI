@@ -18,7 +18,7 @@
 #include "fnaf_log.h"
 
 #include <stdint.h>
-#include "fnaf_libc.h"
+#include "../../core/include/fnaf_libc.h"
 
 static EFI_RNG_PROTOCOL *g_rng;
 static int               g_have_rng;

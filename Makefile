@@ -85,7 +85,7 @@ UEFI_LDFLAGS := /entry:EfiMain /subsystem:efi_application /machine:x64 \
 
 .PHONY: all uefi host test clean qemu tools reference
 
-all: uefi host
+all: uefi host reference
 
 uefi: $(BUILD_DIR)/BOOTX64.EFI
 
@@ -104,7 +104,7 @@ $(UEFI_DIR)/%.obj: %.c
 HOST_OBJS := $(patsubst %.c,$(HOST_DIR)/%.obj,$(PORTABLE_SRCS) $(HOST_SRCS))
 HOST_DEPS := $(HOST_OBJS:.obj=.d)
 
-HOST_PROGRAMS := $(HOST_DIR)/fnaf_golden $(HOST_DIR)/fnaf_host
+HOST_PROGRAMS := $(HOST_DIR)/fnaf_golden $(HOST_DIR)/fnaf_host $(HOST_DIR)/fnaf_render_office
 
 host: $(HOST_PROGRAMS)
 
@@ -137,6 +137,10 @@ $(REFERENCE_GOLDEN): tools/golden_reference.cpp $(REFERENCE_SRCS)
 reference: $(REFERENCE_GOLDEN)
 
 $(HOST_DIR)/fnaf_golden: $(HOST_OBJS) $(HOST_DIR)/src/platform/host/golden_main.obj
+	@mkdir -p $(dir $@)
+	$(CLANG) $(HOST_CFLAGS) $^ -o $@
+
+$(HOST_DIR)/fnaf_render_office: $(HOST_OBJS) $(HOST_DIR)/tests/render_office.obj
 	@mkdir -p $(dir $@)
 	$(CLANG) $(HOST_CFLAGS) $^ -o $@
 

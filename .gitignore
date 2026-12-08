@@ -17,3 +17,4 @@ AudioDxe.efi
 *.obj
 *.swp
 .DS_Store
+tools/__pycache__/*

@@ -23,11 +23,12 @@
 
 #include "fnaf_input.h"
 #include "fnaf_log.h"
-#include "fnaf_libc.h"
+#include "../../core/include/fnaf_libc.h"
+#include "../../core/include/fnaf_libc.h"
 #include "fnaf_uefi.h"
 
 #include <stdint.h>
-#include "fnaf_libc.h"
+#include "../../core/include/fnaf_libc.h"
 
 typedef struct {
     EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *text_in;
@@ -148,6 +149,12 @@ int fnaf_input_poll(fnaf_input_event *events, int max_events, fnaf_mouse_state *
                 continue;
             }
             pressed = 1;
+
+            {
+                char note[64];
+                fnaf_snprintf(note, sizeof(note), "INPUT: key %d pressed", (int)mapped);
+                fnaf_log_write(note);
+            }
 
             if (count < max_events) {
                 events[count].key = mapped;

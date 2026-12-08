@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "../../core/include/fnaf_game.h"
+#include "../../core/include/fnaf_loop.h"
 #include "../../platform/platform.h"
 #include "fnaf_host.h"
 

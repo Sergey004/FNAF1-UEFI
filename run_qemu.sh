@@ -80,6 +80,9 @@ QEMU_ARGS=(
     # The USB tablet gives the firmware a real absolute pointer.
     -usb
     -device usb-tablet
+    -device virtio-gpu-pci
+    -device intel-hda
+    -device hda-duplex
 )
 
 if [ "$HEADLESS" -eq 1 ]; then

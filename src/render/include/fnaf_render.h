@@ -47,6 +47,17 @@ typedef struct {
     int                 raise_frame;
     int                 flash_active;
     int                 flash_frame;
+
+    /* Golden Freddy poster armed state (kill arm live -> CAM 2B always shows him). */
+    int                 golden_poster_armed;
+    /* Camera switch flash brightness, 0..100 percent. */
+    int                 cam_flash_percent;
+    /* Pre-selected camera on the map (console highlight). */
+    int                 cam_highlight;
+
+    /* Camera feed roll timer (re-rolls every 1 second). */
+    float               feed_t;
+    float               last_time;
 } fnaf_render;
 
 /* Set the renderer up. */
@@ -62,6 +73,27 @@ void fnaf_render_title(fnaf_render *render, const fnaf_menu *menu,
 void fnaf_render_intro_ad(fnaf_render *render);
 void fnaf_render_customize(fnaf_render *render,
                            const int32_t levels[4], int32_t sel);
+
+/* Sprite-strip glyph data (from the reference's PakAssets.h / counter objects). */
+typedef struct {
+    int handle;
+    int w;
+    int h;
+} strip_glyph_t;
+
+typedef struct {
+    const strip_glyph_t *glyphs;
+    int count;
+    int uniform;
+    int base_idx;
+} sprite_strip_t;
+
+/* Sprite-strip text (the game's real counter fonts from the pak). */
+void fnaf_render_draw_strip_text(fnaf_render *render, const sprite_strip_t *strip,
+                                 float x, float y, const char *text, fnaf_color color, float scale);
+float fnaf_render_measure_strip_text(const sprite_strip_t *strip, const char *text, float scale);
+void fnaf_render_draw_strip_centered(fnaf_render *render, const sprite_strip_t *strip,
+                                     float cx, float y, const char *text, fnaf_color color, float scale);
 
 /* The colour the screen is cleared with for the given state. */
 fnaf_color fnaf_render_clear_color(const fnaf_game *game);

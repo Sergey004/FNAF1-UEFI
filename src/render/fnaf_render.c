@@ -361,19 +361,6 @@ static void fnaf_render_perspective(fnaf_render *render) {
 /* Counter-font sprite strips                                         */
 /* ------------------------------------------------------------------ */
 
-typedef struct {
-    int handle;
-    int w;
-    int h;
-} strip_glyph_t;
-
-typedef struct {
-    const strip_glyph_t *glyphs;
-    int count;
-    int uniform;
-    int base_idx;
-} sprite_strip_t;
-
 static const char g_strip_alphabet[15] = "0123456789-+.e";
 
 static int strip_char_index(char c) {
@@ -401,6 +388,10 @@ static float measure_strip_text(const sprite_strip_t *strip, const char *text, f
     return w;
 }
 
+float fnaf_render_measure_strip_text(const sprite_strip_t *strip, const char *text, float scale) {
+    return measure_strip_text(strip, text, scale);
+}
+
 static void draw_strip_text(fnaf_render *render, const sprite_strip_t *strip,
                              float x, float y, const char *text, fnaf_color color, float scale) {
     if (!text) return;
@@ -421,6 +412,17 @@ static void draw_strip_text(fnaf_render *render, const sprite_strip_t *strip,
         fnaf_render_draw_frame(render, g->handle, pen, gy, gw, gh);
         pen += gw + tracking;
     }
+}
+
+void fnaf_render_draw_strip_text(fnaf_render *render, const sprite_strip_t *strip,
+                                 float x, float y, const char *text, fnaf_color color, float scale) {
+    draw_strip_text(render, strip, x, y, text, color, scale);
+}
+
+void fnaf_render_draw_strip_centered(fnaf_render *render, const sprite_strip_t *strip,
+                                     float cx, float y, const char *text, fnaf_color color, float scale) {
+    const float w = measure_strip_text(strip, text, scale);
+    draw_strip_text(render, strip, cx - w * 0.5f, y, text, color, scale);
 }
 
 /* The strip glyph data (from the reference's PakAssets.h / counter objects). */
@@ -1130,6 +1132,12 @@ void fnaf_render_intro_ad(fnaf_render *render) {
                            1280.0f, 720.0f);
 }
 
+/* The colour the screen is cleared with for the given state. */
+fnaf_color fnaf_render_clear_color(const fnaf_game *game) {
+    (void)game;
+    return c_white;
+}
+
 /* ------------------------------------------------------------------ */
 /* Title menu / disclaimer                                            */
 /* ------------------------------------------------------------------ */
@@ -1283,6 +1291,11 @@ void fnaf_render_init(fnaf_render *render, fnaf_texture_cache *textures) {
     render->previous_monitor = 0;
     render->wipe_frame = -1;
     render->pan_x = 0.0f;
+    render->golden_poster_armed = 0;
+    render->cam_flash_percent = 50;
+    render->cam_highlight = -1;
+    render->feed_t = 0.0f;
+    render->last_time = 0.0f;
 
     fnaf_render_perspective_init();
 }
@@ -1294,6 +1307,14 @@ void fnaf_render_frame(fnaf_render *render, const fnaf_game *game) {
     int was_monitor_up = render->previous_monitor;
 
     render->frame_counter++;
+
+    /* Update camera feed roll every 1 second (reference: alterable[5]). */
+    render->feed_t += render->time - render->last_time;
+    render->last_time = render->time;
+    if (render->feed_t >= 1.0f) {
+        render->feed_t -= 1.0f;
+        render->feed_roll = 1 + (int)(render->frame_counter % 30);
+    }
 
     /* Office effect state machine — uses the OLD previous_monitor value
      * so edge detection works correctly. previous_monitor is updated at

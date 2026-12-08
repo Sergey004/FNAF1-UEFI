@@ -98,6 +98,25 @@ void fnaf_render_draw_strip_centered(fnaf_render *render, const sprite_strip_t *
 /* The colour the screen is cleared with for the given state. */
 fnaf_color fnaf_render_clear_color(const fnaf_game *game);
 
+/* Per-frame timing instrumentation (Stage 3a, step 1). */
+typedef enum {
+    FNAF_TIMING_COMPOSITE,
+    FNAF_TIMING_PERSPECTIVE,
+    FNAF_TIMING_PRESENT,
+    FNAF_TIMING_COUNT
+} fnaf_timing_stage_id;
+
+/* Record TSC ticks spent in a render stage. Call from any platform backend. */
+void fnaf_timing_record(fnaf_timing_stage_id stage, uint64_t tsc);
+
+/* Print accumulated timing stats to the diagnostic log and reset counters.
+ * Should be called periodically (e.g. once per second). */
+void fnaf_timing_log(void);
+
+/* Number of texture decoder calls in the current frame (should be 0). */
+uint32_t fnaf_timing_decoder_calls(void);
+void fnaf_timing_decoder_frame_end(void);
+
 #ifdef __cplusplus
 }
 #endif

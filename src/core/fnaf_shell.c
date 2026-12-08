@@ -266,6 +266,11 @@ void fnaf_shell_run(fnaf_shell *shell, fnaf_game *game, fnaf_pak *pak) {
             fnaf_platform_log(note);
         }
 
+        /* Periodic render timing report (Stage 3a, step 1). */
+        if ((shell->frame_counter % 60) == 0) {
+            fnaf_timing_log();
+        }
+
         /* Draw. */
         render.look_dir = fnaf_input_map_get_look_dir(&input);
         render.time += 1.0f / 60.0f;

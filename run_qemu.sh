@@ -71,6 +71,9 @@ fi
 QEMU_ARGS=(
     -machine q35
     -m 2G
+    -enable-kvm  
+    -device intel-iommu
+    -cpu host
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE"
     -drive "if=pflash,format=raw,file=$WORK_VARS"
     -drive "format=raw,file=fat:rw:$ESP_DIR"

@@ -25,6 +25,14 @@ static uint64_t g_frame_counter;
 
 /* Monotonic wall-clock time in microseconds. clock() measures processor
  * time, which is not what the game loop needs. */
+uint64_t fnaf_platform_tsc(void) {
+    uint32_t low;
+    uint32_t high;
+
+    __asm__ volatile ("rdtsc" : "=a"(low), "=d"(high));
+    return ((uint64_t)high << 32) | low;
+}
+
 static uint64_t fnaf_host_now_us(void) {
     struct timespec ts;
 

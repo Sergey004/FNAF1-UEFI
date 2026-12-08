@@ -64,6 +64,10 @@ void fnaf_platform_present(void);
 /* Monotonic microseconds. Never goes backwards. */
 uint64_t fnaf_platform_time_us(void);
 
+/* High-resolution counter for frame-stage measurements (TSC on x86-64).
+ * Only used for relative timing within a single run. */
+uint64_t fnaf_platform_tsc(void);
+
 /* CPU frequency in Hz, used to calibrate the TSC on UEFI. */
 uint64_t fnaf_platform_cpu_hz(void);
 

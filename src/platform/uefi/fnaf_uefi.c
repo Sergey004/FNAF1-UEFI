@@ -29,6 +29,8 @@
 #include "../../audio/include/fnaf_audio_uefi.h"
 #include "../../audio/include/fnaf_mixer.h"
 
+#include "../../render/include/fnaf_render.h"
+
 /* ------------------------------------------------------------------ */
 /* State                                                               */
 /* ------------------------------------------------------------------ */
@@ -53,6 +55,14 @@ static int        g_audio_initialized;
 /* ------------------------------------------------------------------ */
 
 static inline uint64_t fnaf_rdtsc(void) {
+    uint32_t low;
+    uint32_t high;
+
+    __asm__ volatile ("rdtsc" : "=a"(low), "=d"(high));
+    return ((uint64_t)high << 32) | low;
+}
+
+uint64_t fnaf_platform_tsc(void) {
     uint32_t low;
     uint32_t high;
 
@@ -126,7 +136,9 @@ uint8_t *fnaf_platform_framebuffer(void) {
 }
 
 void fnaf_platform_present(void) {
+    uint64_t tsc_start = fnaf_platform_tsc();
     fnaf_gop_present(g_framebuffer, FNAF_FRAME_WIDTH, FNAF_FRAME_HEIGHT);
+    fnaf_timing_record(FNAF_TIMING_PRESENT, fnaf_platform_tsc() - tsc_start);
 }
 
 /* ------------------------------------------------------------------ */

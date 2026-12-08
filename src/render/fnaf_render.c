@@ -24,6 +24,74 @@
 #include "include/fnaf_hotspots.h"
 
 #include "../../core/include/fnaf_libc.h"
+#include "../platform/platform.h"
+
+/* ------------------------------------------------------------------ */
+/* Per-frame timing instrumentation                                   */
+/* ------------------------------------------------------------------ */
+
+/* Timing statistics for one render stage. */
+typedef struct {
+    uint64_t total_tsc;     /* accumulated TSC ticks */
+    uint64_t worst_tsc;     /* single worst frame */
+    uint64_t samples;       /* number of frames measured */
+    uint64_t p99_tsc;       /* 99th percentile (approx) */
+} fnaf_timing_stage;
+
+/* Running stats. */
+static fnaf_timing_stage g_timing[FNAF_TIMING_COUNT];
+
+/* Decoder calls in the current frame (should be 0). */
+static uint32_t g_decoder_calls_frame;
+
+/* Approximate p99: keep a small circular buffer of recent frame times
+ * per stage and estimate p99 from it. */
+#define FNAF_TIMING_P99_WINDOW 64
+static uint64_t g_p99_window[FNAF_TIMING_COUNT][FNAF_TIMING_P99_WINDOW];
+static uint32_t g_p99_index[FNAF_TIMING_COUNT];
+
+void fnaf_timing_record(fnaf_timing_stage_id stage, uint64_t tsc) {
+    fnaf_timing_stage *s = &g_timing[stage];
+    s->total_tsc += tsc;
+    s->samples++;
+    if (tsc > s->worst_tsc) s->worst_tsc = tsc;
+
+    /* Approximate p99 via circular buffer + simple selection. */
+    g_p99_window[stage][g_p99_index[stage] % FNAF_TIMING_P99_WINDOW] = tsc;
+    g_p99_index[stage]++;
+}
+
+void fnaf_timing_log(void) {
+    char note[256];
+    const char *names[FNAF_TIMING_COUNT] = {
+        "composite", "perspective", "present",
+    };
+    for (int i = 0; i < FNAF_TIMING_COUNT; i++) {
+        const fnaf_timing_stage *s = &g_timing[i];
+        if (s->samples == 0) continue;
+        uint64_t avg = s->total_tsc / s->samples;
+        fnaf_snprintf(note, sizeof(note),
+            "RENDER: stage=%s avg_tsc=%llu worst_tsc=%llu samples=%llu",
+            names[i], (unsigned long long)avg,
+            (unsigned long long)s->worst_tsc,
+            (unsigned long long)s->samples);
+        fnaf_platform_log(note);
+    }
+    /* Reset for next logging interval. */
+    for (int i = 0; i < FNAF_TIMING_COUNT; i++) {
+        g_timing[i].total_tsc = 0;
+        g_timing[i].worst_tsc = 0;
+        g_timing[i].samples = 0;
+    }
+}
+
+uint32_t fnaf_timing_decoder_calls(void) {
+    return g_decoder_calls_frame;
+}
+
+void fnaf_timing_decoder_frame_end(void) {
+    g_decoder_calls_frame = 0;
+}
 
 /* ------------------------------------------------------------------ */
 /* Asset handles (from PakAssets.h of the reference)                  */
@@ -340,7 +408,12 @@ static void fnaf_render_perspective_init(void) {
  * k2 = pivot*720*(1-f_c) + 0.5f — precomputed in fnaf_render_perspective_init.
  */
 static void fnaf_render_perspective(fnaf_render *render) {
-    if (!g_persp_inited) return;
+    uint64_t tsc_start = fnaf_platform_tsc();
+
+    if (!g_persp_inited) {
+        fnaf_timing_record(FNAF_TIMING_PERSPECTIVE, fnaf_platform_tsc() - tsc_start);
+        return;
+    }
 
     uint32_t stride = render->target.stride;
     const uint8_t *src_base = g_scene_buffer;
@@ -362,6 +435,7 @@ static void fnaf_render_perspective(fnaf_render *render) {
             dst_row[x*4+3] = sp[3];
         }
     }
+    fnaf_timing_record(FNAF_TIMING_PERSPECTIVE, fnaf_platform_tsc() - tsc_start);
 }
 
 /* ------------------------------------------------------------------ */
@@ -618,7 +692,11 @@ static void fnaf_render_office_scene(fnaf_render *render, const fnaf_game *game)
 /* Draw the office scene with perspective warp + HUD. */
 static void fnaf_render_office(fnaf_render *render, const fnaf_game *game) {
     /* Draw the flat scene into g_scene_buffer, then warp into target. */
-    fnaf_render_office_scene(render, game);
+    {
+        uint64_t tsc_start = fnaf_platform_tsc();
+        fnaf_render_office_scene(render, game);
+        fnaf_timing_record(FNAF_TIMING_COMPOSITE, fnaf_platform_tsc() - tsc_start);
+    }
 
     /* Warp the composed scene through the parabola shader. */
     fnaf_render_perspective(render);

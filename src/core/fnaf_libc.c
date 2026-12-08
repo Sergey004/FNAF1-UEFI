@@ -9,13 +9,27 @@
 
 #include <stdint.h>
 
+#include <emmintrin.h>
+
 /* ------------------------------------------------------------------ */
 /* Memory and string                                                   */
 /* ------------------------------------------------------------------ */
 
 void *fnaf_memcpy(void *dst, const void *src, size_t n) {
-    uint8_t       *d = (uint8_t *)dst;
+    uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
+
+    /* Copy 16 bytes at a time with SSE2 when both pointers are aligned. */
+    if (n >= 16u &&
+        (((uintptr_t)d | (uintptr_t)s) & 0xF) == 0u) {
+        while (n >= 16u) {
+            __m128i v = _mm_load_si128((const __m128i *)(const void *)s);
+            _mm_store_si128((__m128i *)(void *)d, v);
+            d += 16;
+            s += 16;
+            n -= 16;
+        }
+    }
 
     while (n-- > 0u) {
         *d++ = *s++;
@@ -24,16 +38,14 @@ void *fnaf_memcpy(void *dst, const void *src, size_t n) {
 }
 
 void *fnaf_memmove(void *dst, const void *src, size_t n) {
-    uint8_t       *d = (uint8_t *)dst;
+    uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
 
     if (d == s || n == 0u) {
         return dst;
     }
     if (d < s) {
-        while (n-- > 0u) {
-            *d++ = *s++;
-        }
+        return fnaf_memcpy(d, s, n);
     } else {
         d += n;
         s += n;
@@ -46,9 +58,20 @@ void *fnaf_memmove(void *dst, const void *src, size_t n) {
 
 void *fnaf_memset(void *dst, int value, size_t n) {
     uint8_t *d = (uint8_t *)dst;
+    uint8_t  v = (uint8_t)value;
+
+    /* Fill 16 bytes at a time with SSE2 when aligned. */
+    if (n >= 16u && (((uintptr_t)d) & 0xF) == 0u) {
+        __m128i v128 = _mm_set1_epi8(v);
+        while (n >= 16u) {
+            _mm_store_si128((__m128i *)(void *)d, v128);
+            d += 16;
+            n -= 16;
+        }
+    }
 
     while (n-- > 0u) {
-        *d++ = (uint8_t)value;
+        *d++ = v;
     }
     return dst;
 }

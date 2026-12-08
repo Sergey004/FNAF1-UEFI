@@ -320,7 +320,14 @@ static void fnaf_render_perspective_init(void) {
     g_persp_inited = 1;
 }
 
-/* Perspective warp: src (the scene buffer, 1280x720) -> render->target. */
+/* Perspective warp: src (the scene buffer, 1280x720) -> render->target.
+ *
+ * Matches the reference's RPanorama.fx pixel shader:
+ *   fB     = 1 - zoom/754
+ *   fC(x)  = max(0.02, 1 + (fB-1)*curve*(u-0.5)^2)
+ *   src.y  = (v - pivot)*fC + pivot          (v = obj-normalized y, pivot=0.5)
+ *   The scene is captured to 1280x720, then warped back through this shader.
+ */
 static void fnaf_render_perspective(fnaf_render *render) {
     if (!g_persp_inited) return;
 
@@ -328,19 +335,20 @@ static void fnaf_render_perspective(fnaf_render *render) {
     uint32_t stride = render->target.stride;
 
     for (uint32_t y = 0; y < 720; ++y) {
-        float v = (float)y;
+        /* Normalize captured image y to [0, 1] before applying the
+         * perspective curve (pivot is in normalized space). */
+        float v_norm = (float)y / 720.0f;
         uint8_t *dst_row = render->target.pixels + (size_t)y * stride;
-        const uint8_t *src_row = g_scene_buffer + (size_t)y * stride;
         for (uint32_t x = 0; x < 1280; ++x) {
             float f_c = g_persp_fc[x];
-            float src_y = (v - pivot) * f_c + pivot;
-            if (src_y < 0.0f || src_y >= 720.0f) {
+            float src_y_norm = (v_norm - pivot) * f_c + pivot;
+            int sy = (int)(src_y_norm * 720.0f + 0.5f);
+            if (sy < 0 || sy >= 720) {
                 dst_row[x*4+0] = 0; dst_row[x*4+1] = 0;
                 dst_row[x*4+2] = 0; dst_row[x*4+3] = 255;
                 continue;
             }
-            int sy = (int)src_y;
-            const uint8_t *sp = src_row + (size_t)sy * stride + (size_t)x * 4u;
+            const uint8_t *sp = g_scene_buffer + (size_t)sy * stride + (size_t)x * 4u;
             dst_row[x*4+0] = sp[0];
             dst_row[x*4+1] = sp[1];
             dst_row[x*4+2] = sp[2];

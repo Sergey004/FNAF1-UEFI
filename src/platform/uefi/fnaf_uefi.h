@@ -13,6 +13,8 @@
 
 #include <Uefi.h>
 
+#include "../../audio/include/fnaf_mixer.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,6 +22,13 @@ extern "C" {
 extern EFI_SYSTEM_TABLE   *g_fnaf_st;
 extern EFI_BOOT_SERVICES  *g_fnaf_bs;
 extern EFI_HANDLE          g_fnaf_image_handle;
+
+/* Audio buffer shared between the mixer and the platform audio layer. */
+extern int16_t   *g_audio_block;
+extern uint32_t   g_audio_block_frames;
+
+/* The audio mixer state, accessible from the shell. */
+extern fnaf_mixer g_mixer;
 
 /*
  * Extract the file path from a device path, e.g. "\EFI\BOOT\BOOTX64.EFI".

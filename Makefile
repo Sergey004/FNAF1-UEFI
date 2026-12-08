@@ -36,15 +36,16 @@ COMMON_CFLAGS := -std=c17 -Wall -Wextra -Werror -Wno-unused-parameter \
                  -Wvla -Wundef -Wpointer-arith \
                  -Wcast-align -Wwrite-strings -Wredundant-decls
 
-UEFI_CFLAGS  := --target=$(TARGET) $(COMMON_CFLAGS) -Wno-microsoft-include -ffreestanding \
-                -fshort-wchar -fno-stack-protector -mno-red-zone \
-                -fno-builtin -fno-asynchronous-unwind-tables \
-                -fno-unwind-tables -fomit-frame-pointer \
-                -O2 -g0 -I$(EDK2_INCLUDE) -I$(EDK2_INCLUDE)/X64 \
-                -I$(EDK2_INCLUDE)/IndustryStandard -I$(EDK2_INCLUDE)/Protocol \
-                -I$(EDK2_INCLUDE)/Guid -I$(EDK2_INCLUDE)/Library \
-                -I$(EDK2_INCLUDE)/Pi -Isrc/platform -Isrc/platform/include -Isrc/core/include \
-                -Isrc/render/include -Isrc/gfx/include -Isrc/audio/include
+UEFI_CFLAGS  := --target=$(TARGET) $(COMMON_CFLAGS) -Wno-microsoft-include -Wno-macro-redefined -ffreestanding \
+		-I../OpenCorePkg/Include \
+		-fshort-wchar -fno-stack-protector -mno-red-zone \
+		-fno-builtin -fno-asynchronous-unwind-tables \
+		-fno-unwind-tables -fomit-frame-pointer \
+		-O2 -g0 -I$(EDK2_INCLUDE) -I$(EDK2_INCLUDE)/X64 \
+		-I$(EDK2_INCLUDE)/IndustryStandard -I$(EDK2_INCLUDE)/Protocol \
+		-I$(EDK2_INCLUDE)/Guid -I$(EDK2_INCLUDE)/Library \
+		-I$(EDK2_INCLUDE)/Pi -Isrc/platform -Isrc/platform/include -Isrc/core/include \
+		-Isrc/render/include -Isrc/gfx/include -Isrc/audio/include
 
 HOST_CFLAGS  := $(COMMON_CFLAGS) -O2 -g -Isrc/platform -Isrc/platform/include \
                 -Isrc/core/include -Isrc/render/include -Isrc/gfx/include \
@@ -60,11 +61,13 @@ RENDER_SRCS := $(wildcard src/render/*.c)
 GFX_SRCS := $(wildcard src/gfx/*.c)
 AUDIO_SRCS := $(wildcard src/audio/*.c)
 
-PORTABLE_SRCS := $(CORE_SRCS) $(RENDER_SRCS) $(GFX_SRCS) $(AUDIO_SRCS)
+PORTABLE_SRCS := $(CORE_SRCS) $(RENDER_SRCS) $(GFX_SRCS) \
+                 $(filter-out src/audio/fnaf_audio_uefi.c,$(AUDIO_SRCS))
 
 # Platform backends. The two host programs have their own main(), so they
 # are not part of the shared object list.
-UEFI_SRCS := $(wildcard src/platform/uefi/*.c)
+# Platform backends.
+UEFI_SRCS := $(wildcard src/platform/uefi/*.c) $(wildcard src/audio/fnaf_audio_uefi.c)
 HOST_SRCS := $(filter-out src/platform/host/golden_main.c src/platform/host/host_main.c, \
                $(wildcard src/platform/host/*.c))
 
@@ -104,7 +107,8 @@ $(UEFI_DIR)/%.obj: %.c
 HOST_OBJS := $(patsubst %.c,$(HOST_DIR)/%.obj,$(PORTABLE_SRCS) $(HOST_SRCS))
 HOST_DEPS := $(HOST_OBJS:.obj=.d)
 
-HOST_PROGRAMS := $(HOST_DIR)/fnaf_golden $(HOST_DIR)/fnaf_host $(HOST_DIR)/fnaf_render_office
+HOST_PROGRAMS := $(HOST_DIR)/fnaf_golden $(HOST_DIR)/fnaf_host $(HOST_DIR)/fnaf_render_office \
+                $(HOST_DIR)/fnaf_test_mixer
 
 host: $(HOST_PROGRAMS)
 
@@ -137,6 +141,10 @@ $(REFERENCE_GOLDEN): tools/golden_reference.cpp $(REFERENCE_SRCS)
 reference: $(REFERENCE_GOLDEN)
 
 $(HOST_DIR)/fnaf_golden: $(HOST_OBJS) $(HOST_DIR)/src/platform/host/golden_main.obj
+	@mkdir -p $(dir $@)
+	$(CLANG) $(HOST_CFLAGS) $^ -o $@
+
+$(HOST_DIR)/fnaf_test_mixer: $(HOST_OBJS) $(HOST_DIR)/tests/test_mixer.obj
 	@mkdir -p $(dir $@)
 	$(CLANG) $(HOST_CFLAGS) $^ -o $@
 

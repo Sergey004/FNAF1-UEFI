@@ -19,7 +19,6 @@
 #include "include/fnaf_menu.h"
 
 #include <stddef.h>
-#include "include/fnaf_libc.h"
 
 /* How long each screen runs, in logic ticks at 60 Hz. */
 #define FNAF_SHELL_BOOT_LOCK_TICKS      30
@@ -271,6 +270,11 @@ void fnaf_shell_run(fnaf_shell *shell, fnaf_game *game, fnaf_pak *pak) {
         render.look_dir = fnaf_input_map_get_look_dir(&input);
         render.time += 1.0f / 60.0f;
         fnaf_render_frame(&render, game);
+
+        /* Mix and submit audio. */
+        if (fnaf_platform_audio_available()) {
+            fnaf_platform_audio_frame();
+        }
 
         fnaf_platform_present();
     }

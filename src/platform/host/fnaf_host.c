@@ -405,6 +405,12 @@ int fnaf_platform_audio_available(void) {
     return g_wav != NULL;
 }
 
+void fnaf_platform_audio_frame(void) {
+    /* Host backend: audio is written to WAV via fnaf_platform_audio_submit(),
+     * called directly from the game loop. No per-frame action needed here.
+     */
+}
+
 void fnaf_platform_log(const char *msg) {
     fprintf(stderr, "[log] %s\n", msg);
 }

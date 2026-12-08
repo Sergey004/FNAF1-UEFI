@@ -56,6 +56,7 @@ extern "C" {
 #define FNAF_IMG_PERCENT        208
 #define FNAF_IMG_AM             251
 #define FNAF_IMG_NIGHT_WORD     447
+#define FNAF_IMG_NIGHT_WORD_OFC 447
 #define FNAF_IMG_MUTE_CALL      481
 #define FNAF_IMG_REC_DOT        483
 
@@ -67,6 +68,7 @@ extern "C" {
 #define FNAF_IMG_CAM_STATIC     18
 #define FNAF_IMG_CAM_FLIP_BAR  162
 #define FNAF_IMG_MAP_ICON      170
+#define FNAF_IMG_MONITOR_FRAME 11
 
 /* The camera location labels. */
 #define FNAF_IMG_LOC_SHOWSTAGE 54
@@ -97,6 +99,18 @@ extern "C" {
 
 /* The menu and the night card backgrounds. */
 #define FNAF_IMG_MENU_BG      431
+#define FNAF_IMG_MENU_LOGO    444
+#define FNAF_IMG_MENU_NEW_GAME 448
+#define FNAF_IMG_MENU_CONTINUE 449
+#define FNAF_IMG_MENU_ARROW   450
+#define FNAF_IMG_MENU_STAR    432
+#define FNAF_IMG_MENU_FLICK1  440
+#define FNAF_IMG_MENU_FLICK2  441
+#define FNAF_IMG_MENU_FLICK3  442
+#define FNAF_IMG_SIXTH_NIGHT  443
+#define FNAF_IMG_CUSTOM_NIGHT 526
+#define FNAF_IMG_COPYRIGHT    433
+#define FNAF_IMG_VERSION      588
 
 #ifdef __cplusplus
 }

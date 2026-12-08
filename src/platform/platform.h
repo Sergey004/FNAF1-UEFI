@@ -179,6 +179,11 @@ int fnaf_platform_file_writable(void);
  */
 void fnaf_platform_audio_submit(const int16_t *samples, size_t frames);
 
+/* Submit one frame of mixed audio to the device. The platform layer owns
+ * the mixer state and the output buffer; the portable code just calls
+ * this once per frame. Returns 1 if audio is available. */
+void fnaf_platform_audio_frame(void);
+
 /* Device sample rate, or 0 if there is no audio device. */
 uint32_t fnaf_platform_audio_sample_rate(void);
 

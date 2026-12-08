@@ -1,18 +1,18 @@
-# PORT_AUDIT — аудит эталона для порта на UEFI
+# PORT_AUDIT — etalon audit for the UEFI port
 
-Аудит репозитория `FNAF1-Recomp-proj` (только чтение) для переноса игровой
-логики на C. Здесь зафиксировано всё, что влияет на поведение: состояния,
-константы, таблицы, источники времени и случайности, вызовы платформы.
+Audit of the `FNAF1-Recomp-proj` repository (read-only) for porting game
+logic to C. Everything that affects behavior is recorded here: states,
+constants, tables, time and randomness sources, platform calls.
 
-Дата аудита: 7 декабря 2026. Версия ТЗ: 2.
+Audit date: 7 December 2026. TZ version: 2.
 
 ---
 
-## 1. Главный цикл
+## 1. Main loop
 
-### 1.1. Модель времени
+### 1.1. Time model
 
-**Стенного времени в логике нет.** Всё кадровое.
+**There is no wall-clock time in the logic.** Everything is frame-based.
 
 `src/main.cpp:1600`:
 
@@ -21,45 +21,45 @@ float accumulator = 0.0f;
 const float tickDelta = 1.0f / 60.0f; // logic 60Hz
 ```
 
-Аккумулятор набирает **ровно `1.0f/60.0f` за каждый отрендеренный кадр**
-(`main.cpp:2334-2339`), то есть не за реальное время. Поскольку `tickDelta`
-и приращение — одна и та же float-константа, аккумулятор возвращается к
-ровно `0.0f`: **ровно один logic-tick на кадр**, детерминированно.
+The accumulator gains exactly `1.0f/60.0f` per rendered frame
+(`main.cpp:2334-2339`), not per real time. Since `tickDelta` and the
+increment are the same float constant, the accumulator returns to exactly
+`0.0f`: **exactly one logic tick per frame**, deterministically.
 
-`Sleep(16)` в конце кадра означает, что реальный период кадра больше 16 мс,
-поэтому игровое время течёт медленнее стенного (примерно 0.93-0.96 от
-реального). Это поведение воспроизведено в порте: цикл идёт по реальному
-времени, но число тиков ограничено, и логика получает ровно столько тиков,
-сколько успела.
+`Sleep(16)` at the end of the frame means the real frame period is longer
+than 16 ms, so game time flows slower than wall-clock time (approximately
+0.93–0.96 of real). This behavior is reproduced in the port: the loop runs
+on real time, but the number of ticks is capped, and the logic gets exactly
+as many ticks as it can.
 
-### 1.2. Порядок операций в кадре
+### 1.2. Operation order per frame
 
-Порядок важен и воспроизведён в порте:
+Order matters and is reproduced in the port:
 
-| # | Операция |
+| # | Operation |
 |---|---|
-| 1 | `UpdateInput(gi)` — опрос геймпада, детект фронтов |
+| 1 | `UpdateInput(gi)` — gamepad poll, edge detect |
 | 2 | `g_render.SetLookDir(gi.lookDir)` |
 | 3 | `g_render.Tick(1.0f/60.0f)` |
-| 4 | **`game.TickDoors(1.0f/60.0f)` — визуальный ход двери, ВНЕ аккумулятора** |
+| 4 | **`game.TickDoors(1.0f/60.0f)` — visual door slide, OUTSIDE the accumulator** |
 | 5 | `g_audio.Tick()` |
-| 6 | `TickFade(state, 1/60)` — может изменить состояние |
-| 7 | блок только `GAME_STATE_PLAYING`: телефонный звонок, микшер, случайные события, Golden Freddy |
-| 8 | ввод игрока в `PLAYING` |
-| 9 | **logic-tick: аккумулятор, `game.Tick()`** |
-| 10 | рендер кадра |
-| 11 | блок «конец ночи / game over» |
+| 6 | `TickFade(state, 1/60)` — can change state |
+| 7 | `GAME_STATE_PLAYING` block only: phone call, mixer, random events, Golden Freddy |
+| 8 | player input in `PLAYING` |
+| 9 | **logic tick: accumulator, `game.Tick()`** |
+| 10 | render frame |
+| 11 | "end of night / game over" block |
 | 12 | `Sleep(16)` |
 
-Ключевые детали:
+Key details:
 
-- **во время fade-out (`g_fade.phase == 1`) `game.Tick()` не вызывается ни
-  разу** — вся игровая логика заморожена, кадры при этом рисуются;
-- `Game::TickDoors(dt)` вызывается **один раз за кадр**, а не за logic-tick:
-  слайд двери идёт в 1.875·dt за вызов;
-- внутренний цикл аккумулятора выполняет **не более одного тика за кадр**.
+- **during fade-out (`g_fade.phase == 1`) `game.Tick()` is not called
+  at all** — all game logic is frozen, frames are still drawn;
+- `Game::TickDoors(dt)` is called **once per frame**, not per logic tick:
+  door slide advances by 1.875·dt per call;
+- the accumulator inner loop runs **no more than one tick per frame**.
 
-### 1.3. Порядок внутри `Game::Tick()`
+### 1.3. Order inside `Game::Tick()`
 
 ```cpp
 switch (m_state) {
@@ -72,52 +72,52 @@ switch (m_state) {
 }
 ```
 
-`MENU`, `STATIC`, `DISCLAIMER`, `INTRO_AD`, `CUSTOMIZE` и `GAME_OVER`
-логикой `Game` **не обрабатываются** — ими владеет `main.cpp`. Это важно:
-экраны 6 AM / Game Over / «creepy start» — код главного цикла, не `Game`.
-В порте они вынесены в оболочку так же.
+`MENU`, `STATIC`, `DISCLAIMER`, `INTRO_AD`, `CUSTOMIZE` and `GAME_OVER`
+logic is **not handled by `Game`** — it is owned by `main.cpp`. This is
+important: the 6 AM / Game Over / "creepy start" screens are main-loop
+code, not `Game`. In the port they are moved to the shell the same way.
 
-### 1.4. Порядок внутри `Game::ProcessPlaying()`
+### 1.4. Order inside `Game::ProcessPlaying()`
 
-1. `m_timer.Tick()`; при смене часа — `ApplyHourDeltas(newHour)`.
-2. Если `IsNightComplete()` → `NIGHT_COMPLETE`, `return`.
+1. `m_timer.Tick()`; on hour change — `ApplyHourDeltas(newHour)`.
+2. If `IsNightComplete()` → `NIGHT_COMPLETE`, `return`.
 3. `m_power.Tick(cameraUp, leftDoorSettledClosed, rightDoorSettledClosed,
-   leftLightOn, rightLightOn)`; если питание кончилось → `POWER_OUT`
-   (двери открыть через анимацию, свет выключить, монитор вниз), `return`.
-   **AI в этом тике не обновляется.**
-4. `m_ai.OnTick(...)` и разбор результатов:
-   - `AI_EVENT_ATTACK` → монитор вниз, `JUMPSCARE`, `return`;
-   - `AI_EVENT_FOXY_AT_DOOR` → монитор вниз, оба света выключить;
-   - `AI_EVENT_FREDDY_IN_OFFICE` → оба света выключить;
-   - `AI_EVENT_MOVED` у Bonnie/Chica, чья комната на экране → статика ленты
-     на 300 тиков;
-   - `AI_EVENT_MOVED` у Bonnie/Chica → фронт по свету двери (снимок
-     прошлого тика).
+   leftLightOn, rightLightOn)`; if power is out → `POWER_OUT`
+   (doors open via animation, lights off, monitor down), `return`.
+   **AI is not updated in this tick.**
+4. `m_ai.OnTick(...)` and result parsing:
+   - `AI_EVENT_ATTACK` → monitor down, `JUMPSCARE`, `return`;
+   - `AI_EVENT_FOXY_AT_DOOR` → monitor down, both lights off;
+   - `AI_EVENT_FREDDY_IN_OFFICE` → both lights off;
+   - `AI_EVENT_MOVED` for Bonnie/Chica whose room is on screen → feed static
+     for 300 ticks;
+   - `AI_EVENT_MOVED` for Bonnie/Chica → door light edge (snapshot of previous
+     tick).
 
 ---
 
-## 2. Игровые состояния
+## 2. Game states
 
-| Значение | Состояние |
+| Value | State |
 |---|---|
 | 0 | `MENU` |
-| 1 | `NIGHT_START` — карточка «12 AM» |
+| 1 | `NIGHT_START` — "12 AM" card |
 | 2 | `PLAYING` |
-| 3 | `POWER_OUT` — обесточка, шкатулка Фредди |
+| 3 | `POWER_OUT` — power outage, Freddy's music box |
 | 4 | `JUMPSCARE` |
-| 5 | `NIGHT_COMPLETE` — «6 AM» |
+| 5 | `NIGHT_COMPLETE` — "6 AM" |
 | 6 | `GAME_OVER` |
-| 7 | `STATIC` — объявлено, но не используется |
-| 8 | `DISCLAIMER` — предупреждение при загрузке |
-| 9 | `INTRO_AD` — газета «HELP WANTED» |
-| 10 | `CUSTOMIZE` — настройка ночи 7 |
+| 7 | `STATIC` — declared but unused |
+| 8 | `DISCLAIMER` — warning at load |
+| 9 | `INTRO_AD` — "HELP WANTED" newspaper |
+| 10 | `CUSTOMIZE` — night 7 setup |
 
-Граф переходов:
+Transition graph:
 
 ```
 DISCLAIMER(8) -> MENU(0) -> CUSTOMIZE(10) -> NIGHT_START(1) -> PLAYING(2)
                    |                            |                   |
-                   |                            |          питание <= 0
+                   |                            |          power <= 0
                    |                            |                   v
                    |                            |            POWER_OUT(3)
                    |                            |                   | 6 AM
@@ -130,13 +130,13 @@ DISCLAIMER(8) -> MENU(0) -> CUSTOMIZE(10) -> NIGHT_START(1) -> PLAYING(2)
                    +----------------------------+-------------------+
 ```
 
-`NIGHT_START -> PLAYING` происходит через 3.0 с (`m_nightStartTimer`).
+`NIGHT_START -> PLAYING` happens after 3.0 s (`m_nightStartTimer`).
 
 ---
 
-## 3. Игровой таймер
+## 3. Game timer
 
-Константы (`Types.h`):
+Constants (`Types.h`):
 
 ```cpp
 TICK_RATE          = 60.0
@@ -145,9 +145,9 @@ NIGHT_DURATION_SEC = 535.0
 TICK_INTERVAL_SEC  = 1.0 / 60.0
 ```
 
-**Час длится не ровно 90 с.** Счётчик минут оригинала сбрасывается в 1, а не
-в 0, при 90 → первый час длится 90 с, все последующие — 89 с. Ночь =
-`90 + 89*5 = 535` с = **32100 тиков**.
+**An hour does not last exactly 90 s.** The original's minute counter
+resets to 1, not 0, at 90 → the first hour lasts 90 s, all subsequent ones
+89 s. Night = `90 + 89*5 = 535` s = **32100 ticks**.
 
 `GameTimer::Update`:
 
@@ -159,83 +159,83 @@ i32 newHour = 0;
 while (newHour < 6 && m_tickCounter >= kHourEdges[newHour + 1]) ++newHour;
 ```
 
-| Час | Граница (тик) | Граница (с) | Длительность часа |
+| Hour | Boundary (tick) | Boundary (s) | Hour duration |
 |---|---|---|---|
-| 12 AM | 0 | 0.0 | 90.0 с |
-| 1 AM | 5400 | 90.0 | 89.0 с |
-| 2 AM | 10740 | 179.0 | 89.0 с |
-| 3 AM | 16080 | 268.0 | 89.0 с |
-| 4 AM | 21420 | 357.0 | 89.0 с |
-| 5 AM | 26760 | 446.0 | 89.0 с |
-| 6 AM | 32100 | 535.0 | — конец ночи |
+| 12 AM | 0 | 0.0 | 90.0 s |
+| 1 AM | 5400 | 90.0 | 89.0 s |
+| 2 AM | 10740 | 179.0 | 89.0 s |
+| 3 AM | 16080 | 268.0 | 89.0 s |
+| 4 AM | 21420 | 357.0 | 89.0 s |
+| 5 AM | 26760 | 446.0 | 89.0 s |
+| 6 AM | 32100 | 535.0 | — night end |
 
-Ночь заканчивается, когда `m_currentHour >= 6`. Проверяется **дважды за
-тик**: в `ProcessPlaying` (до расхода питания и до AI) и в `ProcessPowerOut`
-(6 AM спасает даже в полной темноте).
+Night ends when `m_currentHour >= 6`. Checked **twice per tick**: in
+`ProcessPlaying` (before power drain and before AI) and in
+`ProcessPowerOut` (6 AM saves even in total darkness).
 
 ---
 
-## 4. ИИ аниматроников
+## 4. Animatronic AI
 
-### 4.1. Генератор
+### 4.1. Generator
 
 `AnimatronicAI::m_rngState` — LCG `state = state*1664525 + 1013904223`.
-Сбрасывается в **12345** в `AnimatronicAI::Reset()`, то есть в начале
-каждой ночи. `SeedRNG()` существует, но **нигде не вызывается**.
+Reset to **12345** in `AnimatronicAI::Reset()`, i.e. at the start of each
+night. `SeedRNG()` exists but is **never called**.
 
-### 4.2. Порядок потребления генератора
+### 4.2. Generator consumption order
 
-Порядок — часть поведения:
+Order is part of the behavior:
 
-| # | Место | Вызов | Условие |
+| # | Location | Call | Condition |
 |---|---|---|---|
-| 1 | cooldown Фокси | `RandomRange(0, 999)` | монитор поднят и счётчик ≥ 6 (каждые 0.1 с) |
-| 2 | opportunity Bonnie | `RandomRange(1, 20)` | аккумулятор ≥ 4.97 с, AI ∈ [1,19] |
-| 3 | opportunity Chica | `RandomRange(1, 20)` | аккумулятор ≥ 4.98 с, AI ∈ [1,19] |
-| 4 | opportunity Freddy | `RandomRange(1, 20)` | аккумулятор ≥ 3.02 с, монитор опущен, AI ∈ [1,19] |
-| 5 | opportunity Foxy | `RandomRange(1, 20)` | аккумулятор ≥ 5.01 с, стадия < 3, cooldown == 0, не смотрим на бухту, AI ∈ [1,19] |
-| 6 | MoveBonnie | `RandomRange(1, 2)` | канал == 1 и не у двери |
-| 7 | MoveChica | `RandomRange(1, 2)` | канал == 2 и не у двери |
-| 8 | UpdateFreddy | `RandomRange(0, 3)` | Фредди в дверной зоне, Foxy < 5, монитор опущен, правая дверь открыта, накоплено 60 тиков |
-| 9 | UpdateFoxy | `RandomRange(0, 1)` | Фокси у левой двери, левая дверь закрыта (стук) |
+| 1 | Foxy cooldown | `RandomRange(0, 999)` | monitor up and counter ≥ 6 (every 0.1 s) |
+| 2 | Bonnie opportunity | `RandomRange(1, 20)` | accumulator ≥ 4.97 s, AI ∈ [1,19] |
+| 3 | Chica opportunity | `RandomRange(1, 20)` | accumulator ≥ 4.98 s, AI ∈ [1,19] |
+| 4 | Freddy opportunity | `RandomRange(1, 20)` | accumulator ≥ 3.02 s, monitor down, AI ∈ [1,19] |
+| 5 | Foxy opportunity | `RandomRange(1, 20)` | accumulator ≥ 5.01 s, stage < 3, cooldown == 0, not watching cove, AI ∈ [1,19] |
+| 6 | MoveBonnie | `RandomRange(1, 2)` | channel == 1 and not at door |
+| 7 | MoveChica | `RandomRange(1, 2)` | channel == 2 and not at door |
+| 8 | UpdateFreddy | `RandomRange(0, 3)` | Freddy in door zone, Foxy < 5, monitor down, right door open, 60 ticks accumulated |
+| 9 | UpdateFoxy | `RandomRange(0, 1)` | Foxy at left door, left door closed (bang) |
 
-**Не потребляют генератор:** бросок AI при `aiLevel <= 0` и при
-`aiLevel >= 20`; MoveBonnie/MoveChica в состоянии «у двери»; UpdateFreddy
-вне дверной зоны.
+**Do not consume the generator:** AI roll at `aiLevel <= 0` and at
+`aiLevel >= 20`; MoveBonnie/MoveChica in "at door" state; UpdateFreddy
+outside the door zone.
 
-### 4.3. Интервалы возможностей движения
+### 4.3. Movement opportunity intervals
 
-Каждый аниматроник имеет **свой** интервал. Аккумулятор сохраняет остаток:
+Each animatronic has its **own** interval. The accumulator keeps the remainder:
 
-| Аниматроник | Секунды | Тики @60 |
+| Animatronic | Seconds | Ticks @60 |
 |---|---|---|
 | Bonnie | 4.97 | 298.2 |
 | Chica | 4.98 | 298.8 |
 | Freddy | 3.02 | 181.2 |
 | Foxy | 5.01 | 300.6 |
 
-### 4.4. Бросок AI
+### 4.4. AI roll
 
 ```cpp
 bool AnimatronicAI::CheckAIRoll(i32 aiLevel) {
-    if (aiLevel <= 0) return false;      // без потребления генератора
-    if (aiLevel >= 20) return true;       // AI 20 = всегда, БЕЗ потребления
+    if (aiLevel <= 0) return false;      // no generator consumption
+    if (aiLevel >= 20) return true;       // AI 20 = always, WITHOUT consumption
     i32 roll = RandomRange(1, 20);
     return roll <= aiLevel;
 }
 ```
 
-Вероятность = `aiLevel / 20` для 1..19. Значение 20 не сдвигает поток.
+Probability = `aiLevel / 20` for 1..19. Value 20 does not shift the stream.
 
-### 4.5. Граф Bonnie
+### 4.5. Bonnie graph
 
-Плата — общий канал `move who? == 1`.
+Plate — shared channel `move who? == 1`.
 
-У двери проверяется **settled**-состояние: если `0 < amount < 1`, проверка
-откладывается, канал остаётся занятым. Дверь полностью открыта → офис
-(убийство), полностью закрыта → отступление в `1B Dining`.
+Door checks **settled** state: if `0 < amount < 1`, the check is deferred,
+the channel stays busy. Door fully open → office (kill), fully closed →
+retreat to `1B Dining`.
 
-| Комната | choice == 1 | choice == 2 |
+| Room | choice == 1 | choice == 2 |
 |---|---|---|
 | 1A Show Stage | 5 Backstage | 1B Dining |
 | 5 Backstage | 1B Dining | 2A West Hall |
@@ -244,85 +244,81 @@ bool AnimatronicAI::CheckAIRoll(i32 aiLevel) {
 | 2B WHall Corner | 3 Closet | 11 Left Door |
 | 3 Closet | 11 Left Door | 2A West Hall |
 
-### 4.6. Граф Chica
+### 4.6. Chica graph
 
-Плата — канал `move who? == 2`.
+Plate — channel `move who? == 2`.
 
-| Комната | choice == 1 | choice == 2 |
+| Room | choice == 1 | choice == 2 |
 |---|---|---|
-| 1A Show Stage | 1B Dining (единственный выход) | — |
+| 1A Show Stage | 1B Dining (only exit) | — |
 | 1B Dining | 7 Restrooms | 6 Kitchen |
 | 6 Kitchen | 7 Restrooms | 4A East Hall |
 | 7 Restrooms | 6 Kitchen | 4A East Hall |
 | 4A East Hall | 1B Dining | 4B EHall Corner |
 | 4B EHall Corner | 4A East Hall | 12 Right Door |
 
-**Важно:** при выходе с 1A Чика **всё равно** вызывает `RandomRange(1, 2)` —
-значение потребляется и игнорируется. Это сдвигает поток генератора.
+**Important:** when exiting 1A, Chica **still** calls `RandomRange(1, 2)` —
+the value is consumed and ignored. This shifts the generator stream.
 
-У правой двери — то же settled-правило: полностью открыта → убийство,
-полностью закрыта → отступление в 4A.
+Right door — same settled rule: fully open → kill, fully closed → retreat to
+4A.
 
 ### 4.7. Freddy
 
-Путь из 7 элементов:
+Path of 7 elements:
 
 ```
 1A -> 1B -> 7 Restrooms -> 6 Kitchen -> 4A -> 4B -> 12 Right Door
 ```
 
-Порядок блоков в `UpdateFreddy` **важен**:
+Block order in `UpdateFreddy` **matters**:
 
-1. **Дверная зона** (если `m_freddyAtDoorZone`): 25 % раз в секунду при
-   опущенном мониторе и открытой правой двери; при `m_foxyStage >= 5`
-   Фредди не бросает. `return`.
-2. **Решение на 4B** (если комната == 4B и `m_freddyGo` уже был true):
-   - монитор поднят и камера != 4B → правая дверь открыта: шаг в дверную
-     зону + `AI_EVENT_FREDDY_IN_OFFICE`; дверь закрыта и камера != 4A:
-     отступление в 4A;
-   - иначе Фредди стоит. `return`.
-3. **Счётчик задержки** (`m_freddyPending`): растёт каждый тик; если смотришь
-   на камеру комнаты Фредди — сбрасывается в 0. Когда
-   `ticks >= 1000 - AI*100` и монитор опущен → `m_freddyGo = true`.
-4. **Шаг по пути**: индекс увеличивается, комната меняется. Шаг 1A → 1B
-   заблокирован, пока на сцене кто-то есть; шаг 4A → 4B заблокирован
-   включённым правым светом.
+1. **Door zone** (if `m_freddyAtDoorZone`): 25 % per second at
+   monitor down and right door open; at `m_foxyStage >= 5` Freddy does not
+   jump. `return`.
+2. **4B decision** (if room == 4B and `m_freddyGo` was already true):
+   - monitor up and camera != 4B → right door open: step into door zone +
+     `AI_EVENT_FREDDY_IN_OFFICE`; door closed and camera != 4A: retreat to 4A;
+   - otherwise Freddy stands. `return`.
+3. **Delay counter** (`m_freddyPending`): grows every tick; if looking at
+   Freddy's room camera — resets to 0. When
+   `ticks >= 1000 - AI*100` and monitor down → `m_freddyGo = true`.
+4. **Path step**: index increases, room changes. Step 1A → 1B is blocked
+   while someone is on stage; step 4A → 4B is blocked by right light on.
 
-Так как блок решения на 4B стоит **до** счётчика задержки, он видит только
-«go», который был уже установлен к началу тика. Поэтому при опущенном
-мониторе Фредди спокойно уходит с 4B обычным шагом по пути.
+Since the 4B decision block comes **before** the delay counter, it sees only
+the "go" that was already set at the start of the tick. Therefore at monitor
+down Freddy calmly leaves 4B via a normal path step.
 
 ### 4.8. Foxy
 
-Шесть стадий: 0 за занавеской, 1 выглядывает, 2 исчез, 3 прячется, 4 бежит,
-5 у двери.
+Six stages: 0 behind curtain, 1 peeking, 2 gone, 3 lurking, 4 running,
+5 at door.
 
-- **Рост стадии:** раз в 5.01 с, при стадии < 3, cooldown == 0 и если не
-  смотришь на бухту.
-- **Cooldown планшета:** пока монитор поднят, обновляется каждые 6 тиков
-  (0.1 с) до `50 + RandomRange(0, 999)`; иначе уменьшается на 1 за тик.
-  Это и есть правило «камеры держат Фокси».
-- **Спринт 3 → 4:** просмотр **CAM 2A** (West Hall), не бухты.
-- **Засада на стадии 3:** `m_foxyLurkTimer > 1500` (строго `>`, то есть на
-  1501-м тике, 25.0167 с) → сразу стадия 5, минуя 4.
-- **Спринт на стадии 4:** `m_foxyRunTimer > 100` (101 тик, 1.6833 с) →
-  стадия 5.
-- **У левой двери:** пока монитор поднят — Фокси ждёт. Дверь открыта →
-  убийство. Дверь закрыта → стук: расход `10 + 50*n` десятых процента,
-  стадия сбрасывается в 0 или 1, Фокси возвращается в бухту.
+- **Stage growth:** every 5.01 s, at stage < 3, cooldown == 0, and not
+  watching the cove.
+- **Tablet cooldown:** while monitor is up, updates every 6 ticks
+  (0.1 s) to `50 + RandomRange(0, 999)`; otherwise decreases by 1 per tick.
+  This is the "cameras hold Foxy" rule.
+- **Sprint 3 → 4:** viewing **CAM 2A** (West Hall), not the cove.
+- **Stage 3 ambush:** `m_foxyLurkTimer > 1500` (strictly `>`, i.e. on tick
+  1501, 25.0167 s) → immediately stage 5, skipping 4.
+- **Stage 4 sprint:** `m_foxyRunTimer > 100` (101 ticks, 1.6833 s) → stage 5.
+- **At left door:** while monitor is up, Foxy waits. Door open → kill.
+  Door closed → bang: drain `10 + 50*n` tenths of a percent, stage resets
+  to 0 or 1, Foxy returns to the cove.
 
 ### 4.9. Golden Freddy
 
-Реализован **вне** слоя AI, в `main.cpp`. `ANIM_COUNT` (4) — сентинел:
-бросок раз в секунду `rand() % 100000 == 0` → постер на CAM 2B → при
-просмотре переходит в офис → 5 секунд без поднятия монитора → убийство.
+Implemented **outside** the AI layer, in `main.cpp`. `ANIM_COUNT` (4) —
+sentinel: roll once per second `rand() % 100000 == 0` → poster on CAM 2B →
+when viewed moves to office → 5 seconds without raising monitor → kill.
 
 ---
 
-## 5. Питание
+## 5. Power
 
-Питание хранится в **десятых долях процента**, диапазон 0..999, старт
-999 (99.9 %).
+Power is stored in **tenths of a percent**, range 0..999, start 999 (99.9 %).
 
 ```cpp
 i32 usage = 1;
@@ -333,189 +329,191 @@ if (leftLightOn)     usage++;
 if (rightLightOn)    usage++;
 ```
 
-**Потолка нет**: диапазон 1..6, а не 1..5. Комментарий в `PowerSystem.h`
-устарел — верьте коду.
+**No cap**: range 1..6, not 1..5. The comment in `PowerSystem.h` is
+outdated — trust the code.
 
-Слив:
+Drain:
 
 ```cpp
 m_tick++;
-if (m_tick % 60 == 0) m_powerTenths -= m_usageLevel;  // раз в секунду
-if (m_extraTicks > 0) { ... m_powerTenths -= 1; }      // доп. слив
+if (m_tick % 60 == 0) m_powerTenths -= m_usageLevel;  // once per second
+if (m_extraTicks > 0) { ... m_powerTenths -= 1; }      // extra drain
 if (m_powerTenths <= 0) { m_powerTenths = 0; m_powerOut = true; return true; }
 ```
 
-Дополнительный слив по ночам: ночь 1 — нет, ночь 2 — раз в 6 с, ночь 3 —
-раз в 5 с, ночь 4 — раз в 4 с, ночи 5-7 — раз в 3 с.
+Extra drain by night: night 1 — none, night 2 — every 6 s, night 3 — every
+5 s, night 4 — every 4 s, nights 5–7 — every 3 s.
 
-**Что тарифицируется:** двери — только когда слайд **завершился**
-(`IsDoorSettledClosed`); свет и монитор — мгновенно.
+**What is tariffed:** doors — only when the slide has **completed**
+(`IsDoorSettledClosed`); lights and monitor — immediately.
 
-Стук Фокси: `10 + 50 * bangCount` десятых, то есть 1 %, 6 %, 11 %, 16 %.
+Foxy bang: `10 + 50 * bangCount` tenths, i.e. 1 %, 6 %, 11 %, 16 %.
 
-### 5.1. Фазы обесточки
+### 5.1. Power-out phases
 
-| Фаза | Что | Длительность | Переход |
+| Phase | What | Duration | Transition |
 |---|---|---|---|
-| 0 | тёмный офис | 5 с (20 %) или форсировано 20 с | → 1, шкатулка |
-| 1 | шкатулка + мерцание лица (25 % / 0.5 с) | 5 с (20 %) или форсировано 20 с | → 2, шаги |
-| 2 | шаги Фредди | 1.5 с | → `JUMPSCARE` с `ANIM_FREDDY_DARK` |
+| 0 | dark office | 5 s (20 %) or forced 20 s | → 1, music box |
+| 1 | music box + face flicker (25 % / 0.5 s) | 5 s (20 %) or forced 20 s | → 2, footsteps |
+| 2 | Freddy footsteps | 1.5 s | → `JUMPSCARE` with `ANIM_FREDDY_DARK` |
 
-Часы во время обесточки продолжают идти; 6 AM спасает в любой фазе.
-
----
-
-## 6. Двери, свет, камеры
-
-### 6.1. Двери
-
-`DOOR_SLIDE_SEC = 16.0f / 30.0f` (0.5333 с). За вызов слайда позиция
-меняется на `dt / DOOR_SLIDE_SEC`.
-
-- `ToggleDoor` во время анимации **игнорируется** (мёртвая зона).
-- `IsDoorClosed` — логический флаг.
-- `IsDoorSettledClosed` — флаг и «слайд завершён»; именно это тарифицируется.
-- `GetDoorAmount` — визуальная позиция 0..1; по ней AI решает, settled ли
-  дверь.
-
-### 6.2. Свет
-
-- `ToggleLight` **взаимно исключителен**: включение одного гасит другой.
-- `SetLight` — прямая установка **без** взаимной исключительности; этим
-  пользуется игра, когда гасит свет.
-
-Кто гасит свет: подъём монита (оба), обесточка (оба), Фокси на стадии 5
-(оба), Фредди в офисе (оба), фронт «Бонния/Чика вошли или вышли из дверной
-зоны» (соответствующая сторона).
-
-### 6.3. Камеры
-
-- `ToggleMonitor()` при подъёме выбирает `CAM_1A` по умолчанию.
-- `SetMonitorUp(true)` **не выбирает** камеру по умолчанию — монитор может
-  быть поднят с `CAM_OFF`. Разница наблюдаема.
-- `SwitchCamera` поднимает монитор, если он был опущен.
-
-### 6.4. Статика ленты
-
-`m_feedStaticTicks = 300` (5 с), когда Bonnie или Chica переместились, монитор
-поднят, новая комната не дверная и камера смотрит именно на неё. Счётчик
-уменьшается **в начале** блока AI.
-
-### 6.5. Комнаты
-
-15 комнат, из них 14 считаемых (`GetRoomCount()` возвращает 14). Таблица из
-26 связей **не используется AI** — у аниматроников свои жёстко зашитые
-графы.
+Hours keep running during power outage; 6 AM saves in any phase.
 
 ---
 
-## 7. Конфигурация ночей
+## 6. Doors, lights, cameras
 
-Стартовые уровни, порядок `[Freddy, Bonnie, Chica, Foxy]`:
+### 6.1. Doors
 
-| Ночь | Freddy | Bonnie | Chica | Foxy | Особое |
+`DOOR_SLIDE_SEC = 16.0f / 30.0f` (0.5333 s). Per slide call, position
+changes by `dt / DOOR_SLIDE_SEC`.
+
+- `ToggleDoor` during animation is **ignored** (dead zone).
+- `IsDoorClosed` — logical flag.
+- `IsDoorSettledClosed` — flag and "slide completed"; this is what is
+  tariffed.
+- `GetDoorAmount` — visual position 0..1; AI uses it to decide if the door
+  is settled.
+
+### 6.2. Lights
+
+- `ToggleLight` is **mutually exclusive**: turning one on turns the other
+  off.
+- `SetLight` — direct setting **without** mutual exclusion; the game uses it
+  when turning lights off.
+
+Who turns lights off: monitor raise (both), power outage (both), Foxy at
+stage 5 (both), Freddy in office (both), edge "Bonnie/Chica entered or left
+door zone" (corresponding side).
+
+### 6.3. Cameras
+
+- `ToggleMonitor()` on raise selects `CAM_1A` by default.
+- `SetMonitorUp(true)` **does not select** a default camera — the monitor can
+  be raised with `CAM_OFF`. The difference is observable.
+- `SwitchCamera` raises the monitor if it was down.
+
+### 6.4. Feed static
+
+`m_feedStaticTicks = 300` (5 s) when Bonnie or Chica moved, monitor is up,
+the new room is not a door, and the camera is looking exactly at it. The
+counter decreases **at the start** of the AI block.
+
+### 6.5. Rooms
+
+15 rooms, 14 counted (`GetRoomCount()` returns 14). The table of 26
+connections is **not used by AI** — animatronics have their own hardcoded
+graphs.
+
+---
+
+## 7. Night configuration
+
+Starting levels, order `[Freddy, Bonnie, Chica, Foxy]`:
+
+| Night | Freddy | Bonnie | Chica | Foxy | Special |
 |---|---|---|---|---|---|
 | 1 | 0 | 0 | 0 | 0 | |
 | 2 | 0 | 3 | 1 | 1 | |
 | 3 | 1 | 0 | 5 | 2 | |
 | 4 | 1 | 2 | 4 | 6 | Freddy = 1 + Random(2) |
 | 5 | 3 | 5 | 7 | 5 | |
-| 6 | 4 | 10 | 12 | 6 | **не 20/20/20/20** |
-| 7 | 20 | 20 | 20 | 20 | кастомная |
+| 6 | 4 | 10 | 12 | 6 | **not 20/20/20/20** |
+| 7 | 20 | 20 | 20 | 20 | custom |
 
-Почасовые дельты:
+Hourly deltas:
 
-| Час | Freddy | Bonnie | Chica | Foxy |
+| Hour | Freddy | Bonnie | Chica | Foxy |
 |---|---|---|---|---|
 | 2 AM | — | +1 | — | — |
 | 3 AM | — | +1 | +1 | +1 |
 | 4 AM | — | +1 | +1 | +1 |
 
-Уровень Фредди **никогда** не растёт. Дельты применяются для всех
-пропущенных часов (компенсация), уровни клампятся в [0, 20].
+Freddy's level **never** grows. Deltas are applied for all missed hours
+(compensation), levels are clamped to [0, 20].
 
 ---
 
-## 8. Случайность
+## 8. Randomness
 
-Три независимых источника:
+Three independent sources:
 
-| # | Источник | Сид | Сбрасывается | Используется в |
+| # | Source | Seed | Reset | Used in |
 |---|---|---|---|---|
-| 1 | `AnimatronicAI::m_rngState` | 12345 | да, каждую ночь | вся AI-логика |
-| 2 | `Game::m_simpleRNG` | 42 | **нет**, переживает ночи | Freddy ночи 4; обесточка |
-| 3 | `rand()` (CRT) | не задан | — | только `main.cpp` и `GameRender.cpp` |
+| 1 | `AnimatronicAI::m_rngState` | 12345 | yes, every night | all AI logic |
+| 2 | `Game::m_simpleRNG` | 42 | **no**, survives nights | Freddy night 4; power outage |
+| 3 | `rand()` (CRT) | not set | — | only `main.cpp` and `GameRender.cpp` |
 
-**`srand` в проекте отсутствует.** `rand()` используется только в
-презентационном слое, но он **платформенно-зависим** (glibc и MSVC дают
-разные последовательности), поэтому в порте он заменён на явный LCG с
-отдельным состоянием.
+**There is no `srand` in the project.** `rand()` is used only in the
+presentation layer, but it is **platform-dependent** (glibc and MSVC give
+different sequences), so in the port it is replaced with an explicit LCG
+with separate state.
 
-Второй генератор (`m_simpleRNG`) не сбрасывается между ночами — поэтому
-Freddy на ночи 4 детерминирован по номеру ночи в процессе: первый вызов
-даёт `42*1664525+1013904223 = 1083814373`, `1083814373 % 2 = 1`, значит
-Freddy = 2 при первом вызове.
+The second generator (`m_simpleRNG`) is not reset between nights —
+therefore Freddy on night 4 is deterministic by process night number: the
+first call gives `42*1664525+1013904223 = 1083814373`,
+`1083814373 % 2 = 1`, so Freddy = 2 on the first call.
 
-В C-порту состояние генератора — `uint32_t`, а не знаковый `int`: в C++
-умножение знакового `int` переполняется (undefined behaviour), в C
-вычисления определены и дают ту же последовательность.
-
----
-
-## 9. Вызовы платформы
-
-Логика (`Game`, `AnimatronicAI`, `PowerSystem`, `DoorSystem`,
-`CameraSystem`, `GameTimer`, `Room`, `NightConfig`, `MenuSystem`) **не
-вызывает** ни `rand()`, ни `srand`, ни `Sleep`, ни XInput, ни D3D.
-
-Единственная платформенная зависимость в логике — `SystemDate()` из
-`SystemDate.h`, которая определяет, одет ли офис на Хэллоуин (31 октября).
-UEFI не имеет переносимых часов, поэтому в порте этот флаг выключен; владелец
-может его включить.
-
-Остальные вызовы платформы живут в главном цикле эталона: ввод, рендер,
-звук, сохранение, переходы.
+In the C port the generator state is `uint32_t`, not signed `int`: in C++
+signed `int` multiplication overflows (undefined behavior), in C the
+computation is defined and gives the same sequence.
 
 ---
 
-## 10. Ловушки, найденные при переносе
+## 9. Platform calls
 
-1. **Нет стенного времени.** Всё кадровое; `Sleep(16)` делает игровое
-   время медленнее реального.
-2. **Ровно один logic-tick на кадр** — `tickDelta` и приращение аккумулятора
-   должны быть одной и той же константой.
-3. **`Game::TickDoors(dt)` — раз за кадр**, а не за logic-tick.
-4. **Экраны 6 AM / Game Over / Disclaimer / Intro AD / Customize — не `Game`**,
-   а главный цикл.
-5. **Fade-out замораживает логику.**
-6. **На экране 6 AM два пятисекундных таймера**: целочисленный счётчик
-   кадров в оболочке выигрывает у f32-аккумулятора в `Game` на один кадр.
-   В порту экран 6 AM тоже живёт в оболочке.
-7. **Уровень потребления — 1..6, а не 1..5.**
-8. **Двери тарифицируются по settled-состоянию.**
-9. **`SetCameraUp(true)` не ставит камеру по умолчанию**, `ToggleMonitor()`
-   ставит.
-10. **`ToggleLight` взаимно исключителен**, `SetLight` — нет.
-11. **Бросок AI при `aiLevel == 20` не потребляет генератор.**
-12. **Chica на 1A потребляет `RandomRange(1, 2)` впустую.**
-13. **`m_simpleRNG` не сбрасывается между ночами.**
-14. **`ANIM_COUNT = 4` — сентинел**, а `m_animatronics[ANIM_COUNT]` — массив
-    из 4 элементов; `ANIM_FREDDY_DARK = 5` **не индекс**.
-15. **Порядок блоков в `UpdateFreddy`**: дверная зона → решение на 4B →
-    счётчик задержки → шаг по пути. Перестановка «счётчик задержки перед
-    решением на 4B» ошибочно блокирует Фредди на 4B.
-16. **`RegisterAttack` переводит аниматроника в `ROOM_OFFICE`** — это видно
-    в трассе.
+Logic (`Game`, `AnimatronicAI`, `PowerSystem`, `DoorSystem`,
+`CameraSystem`, `GameTimer`, `Room`, `NightConfig`, `MenuSystem`) **does
+not call** `rand()`, `srand`, `Sleep`, XInput, or D3D.
+
+The only platform dependency in logic is `SystemDate()` from
+`SystemDate.h`, which determines whether the office is dressed for
+Halloween (October 31). UEFI has no portable clock, so this flag is
+disabled in the port; the owner can enable it.
+
+All other platform calls live in the etalon main loop: input, render,
+sound, saves, transitions.
 
 ---
 
-## 11. Что покрыто golden-тестами
+## 10. Traps found during porting
 
-`tests/run_tests.py` сравнивает трассы эталона и порта построчно для всех
-семи ночей и двадцати сидов, по 32100 тиков на ночь.
+1. **No wall-clock time.** Everything is frame-based; `Sleep(16)` makes
+   game time slower than real time.
+2. **Exactly one logic tick per frame** — `tickDelta` and the accumulator
+   increment must be the same constant.
+3. **`Game::TickDoors(dt)` — once per frame**, not per logic tick.
+4. **6 AM / Game Over / Disclaimer / Intro AD / Customize screens are not
+   `Game`** — they are the main loop.
+5. **Fade-out freezes logic.**
+6. **On the 6 AM screen there are two five-second timers**: the integer
+   frame counter in the shell beats the f32 accumulator in `Game` by one
+   frame. In the port the 6 AM screen also lives in the shell.
+7. **Usage level is 1..6, not 1..5.**
+8. **Doors are tariffed by settled state.**
+9. **`SetCameraUp(true)` does not set the default camera**, `ToggleMonitor()`
+   does.
+10. **`ToggleLight` is mutually exclusive**, `SetLight` is not.
+11. **AI roll at `aiLevel == 20` does not consume the generator.**
+12. **Chica on 1A consumes `RandomRange(1, 2)` pointlessly.**
+13. **`m_simpleRNG` is not reset between nights.**
+14. **`ANIM_COUNT = 4` — sentinel**, and `m_animatronics[ANIM_COUNT]` is a
+    4-element array; `ANIM_FREDDY_DARK = 5` is **not an index**.
+15. **Block order in `UpdateFreddy`**: door zone → 4B decision → delay
+    counter → path step. Swapping "delay counter before 4B decision"
+    incorrectly blocks Freddy on 4B.
+16. **`RegisterAttack` moves the animatronic to `ROOM_OFFICE`** — visible in
+    the trace.
 
-Трасса содержит: состояние, час, питание, комнату каждого аниматроника,
-уровни AI, состояние дверей и света, положение монитора и камеры, стадию
-Фокси, счётчик статики ленты и событие тика.
+---
 
-Результат: **140 трасс из 140 совпадают**.
+## 11. What golden tests cover
+
+`tests/run_tests.py` compares etalon and port traces line by line for all
+seven nights and twenty seeds, 32100 ticks per night.
+
+The trace contains: state, hour, power, each animatronic's room, AI levels,
+door and light state, monitor and camera position, Foxy stage, feed static
+counter, and tick event.
+
+Result: **all 140 traces out of 140 match**.

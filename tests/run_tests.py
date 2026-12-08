@@ -98,6 +98,19 @@ def main():
         return 1
 
     print("all %d golden traces match" % checks)
+
+    # The mixer tests.
+    mixer = os.path.join(HOST_DIR, "fnaf_test_mixer")
+    if os.path.isfile(mixer):
+        result = subprocess.run([mixer], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        sys.stdout.write(result.stdout.decode("utf-8", "replace"))
+        if result.returncode != 0:
+            return 1
+    else:
+        print("the mixer tests were not built", file=sys.stderr)
+        return 1
+
     return 0
 
 

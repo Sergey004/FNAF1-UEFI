@@ -43,6 +43,8 @@ typedef struct {
     int                 wipe_active;
     int                 wipe_frame;
     int                 raise_active;
+    int                 raise_frame;
+    int                 flash_active;
     int                 flash_frame;
 } fnaf_render;
 

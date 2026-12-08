@@ -38,6 +38,9 @@ EFI_GUID gEfiSimplePointerProtocolGuid =
 EFI_GUID gEfiRngProtocolGuid =
     { 0x3152BCA5, 0xEADE, 0x433D, { 0x86, 0x2E, 0xC0, 0x1C, 0xDC, 0x29, 0x1F, 0x44 } };
 
+EFI_GUID gEfiAudioIoProtocolGuid =
+    { 0x22266891, 0x2032, 0x4BAE, { 0xB7, 0xB5, 0x43, 0x74, 0xE7, 0x32, 0x09, 0x49 } };
+
 /*
  * The MSVC C runtime defines this symbol to mark the presence of floating
  * point initialisation. A freestanding build has no CRT, but the compiler

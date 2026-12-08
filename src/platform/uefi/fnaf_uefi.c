@@ -17,13 +17,15 @@
 #include "fnaf_file.h"
 #include "fnaf_gop.h"
 #include "fnaf_input.h"
-#include "../../core/include/fnaf_libc.h"
+#include "fnaf_libc.h"
 #include "fnaf_log.h"
 #include "fnaf_mem.h"
 #include "fnaf_time.h"
 
 #include <stdint.h>
-#include "../../core/include/fnaf_libc.h"
+
+#include "../../audio/include/fnaf_audio_uefi.h"
+#include "../../audio/include/fnaf_mixer.h"
 
 /* ------------------------------------------------------------------ */
 /* State                                                               */
@@ -37,6 +39,12 @@ static uint64_t          g_tsc_base;
 
 /* xorshift64* state, seeded from the entropy source. */
 static uint64_t g_rng_state = 0x9E3779B97F4A7C15ull;
+
+/* Audio state. */
+static fnaf_mixer g_mixer;
+static int16_t   *g_audio_block;
+static uint32_t   g_audio_block_frames;
+static int        g_audio_initialized;
 
 /* ------------------------------------------------------------------ */
 /* Time                                                                */
@@ -162,16 +170,23 @@ int fnaf_platform_file_writable(void) {
  * silently and says so in the log.
  */
 void fnaf_platform_audio_submit(const int16_t *samples, size_t frames) {
-    (void)samples;
-    (void)frames;
+    fnaf_audio_uefi_submit(samples, frames);
 }
 
 uint32_t fnaf_platform_audio_sample_rate(void) {
-    return 0u;
+    return fnaf_audio_uefi_sample_rate();
 }
 
 int fnaf_platform_audio_available(void) {
-    return 0;
+    return g_audio_initialized;
+}
+
+void fnaf_platform_audio_frame(void) {
+    if (!g_audio_initialized || g_audio_block == NULL) {
+        return;
+    }
+    fnaf_mixer_render(&g_mixer, g_audio_block, g_audio_block_frames);
+    fnaf_audio_uefi_submit(g_audio_block, g_audio_block_frames);
 }
 
 /* ------------------------------------------------------------------ */
@@ -258,6 +273,55 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
         fnaf_log_write("FS: no FAT volume, the game cannot load its data");
     }
 
+    /* Load AudioDxe from the ESP (next to BOOTX64.EFI). The UEFI spec does not
+     * include EFI_AUDIO_IO_PROTOCOL; it is provided by AudioDxe from OpenCore.
+     * Read the entire file into memory, then load it via LoadImage with a
+     * memory buffer (avoids device path construction complexity). */
+    {
+        int handle = fnaf_platform_file_open("\\EFI\\BOOT\\AudioDxe.efi");
+        if (handle >= 0) {
+            uint8_t *dxe_data = NULL;
+            uint32_t dxe_size = 0;
+            EFI_HANDLE audio_dxe_handle = NULL;
+
+            dxe_data = (uint8_t *)fnaf_alloc(1024 * 1024, 64u);
+            if (dxe_data != NULL) {
+                dxe_size = (uint32_t)fnaf_platform_file_read(handle,
+                    dxe_data, 1024 * 1024, 0);
+                if (dxe_size > 0) {
+                    status = g_fnaf_bs->LoadImage(FALSE, g_fnaf_image_handle,
+                        NULL, dxe_data, dxe_size, &audio_dxe_handle);
+                    if (status == EFI_SUCCESS) {
+                        status = g_fnaf_bs->StartImage(audio_dxe_handle, NULL, NULL);
+                        if (status != EFI_SUCCESS) {
+                            fnaf_log_write("AUDIO: AudioDxe loaded but StartImage failed");
+                        }
+                    } else {
+                        fnaf_log_write("AUDIO: AudioDxe LoadImage failed");
+                    }
+                }
+                fnaf_platform_free(dxe_data);
+            }
+            fnaf_platform_file_close(handle);
+        } else {
+            fnaf_log_write("AUDIO: AudioDxe.efi not found on ESP");
+        }
+    }
+
+    /* Audio. */
+    status = fnaf_audio_uefi_init();
+    if (status != EFI_SUCCESS) {
+        fnaf_log_write("AUDIO: no audio device, the game runs silently");
+    } else {
+        fnaf_log_write("AUDIO: audio device found");
+        fnaf_mixer_init(&g_mixer, fnaf_audio_uefi_sample_rate());
+        g_audio_block_frames = 480u; /* 10 ms at 48 kHz */
+        g_audio_block = (int16_t *)fnaf_alloc((size_t)g_audio_block_frames * 4u, 16u);
+        if (g_audio_block == NULL) {
+            fnaf_log_write("AUDIO: not enough memory for the audio buffer");
+        }
+    }
+
     /* Graphics. */
     status = fnaf_gop_init();
     if (status != EFI_SUCCESS) {
@@ -306,6 +370,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
 
     fnaf_log_write("BOOT: game finished, shutting down");
     fnaf_gop_shutdown();
+    fnaf_audio_uefi_shutdown();
 
     return EFI_SUCCESS;
 }

@@ -111,6 +111,7 @@ void fnaf_shell_run(fnaf_shell *shell, fnaf_game *game, fnaf_pak *pak) {
                                              actions, FNAF_SHELL_INPUT_MAX);
 
         /* The screens react to the actions. */
+        int tablet_action_done = 0;
         for (i = 0; i < action_count; i++) {
             switch (actions[i].action) {
             case FNAF_ACTION_CONFIRM:
@@ -206,16 +207,21 @@ void fnaf_shell_run(fnaf_shell *shell, fnaf_game *game, fnaf_pak *pak) {
                 fnaf_game_toggle_light(game, FNAF_DOOR_RIGHT);
                 break;
             case FNAF_ACTION_TOGGLE_TABLET:
-                fnaf_game_toggle_camera(game);
+                if (!tablet_action_done) {
+                    fnaf_game_toggle_camera(game);
+                    tablet_action_done = 1;
+                }
                 break;
             case FNAF_ACTION_OPEN_TABLET:
                 if (!fnaf_cameras_is_monitor_up(fnaf_game_get_cameras(game))) {
                     fnaf_game_toggle_camera(game);
+                    tablet_action_done = 1;
                 }
                 break;
             case FNAF_ACTION_CLOSE_TABLET:
                 if (fnaf_cameras_is_monitor_up(fnaf_game_get_cameras(game))) {
                     fnaf_game_set_camera_up(game, 0);
+                    tablet_action_done = 1;
                 }
                 break;
             case FNAF_ACTION_SELECT_CAMERA:

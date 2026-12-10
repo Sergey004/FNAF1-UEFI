@@ -303,11 +303,8 @@ static int fnaf_anim_frame(float speed, float time, int frame_count, int loop) {
 /* Precompute the perspective fC table for all 1280 columns. */
 static void fnaf_render_perspective_init(void) {
     float f_b = 1.0f - PERSP_ZOOM / PERSP_OBJ_H;
-    float u0 = (float)PERSP_OBJ_X / (float)PERSP_OBJ_W;
-    float u1 = (float)(PERSP_WIN_W - PERSP_OBJ_X) / (float)PERSP_OBJ_W;
-    float u_span = u1 - u0;
     for (int x = 0; x < 1280; ++x) {
-        float u = u0 + ((float)x + 0.5f) / 1280.0f * u_span;
+        float u = (float)(x + 22.0f) / 1324.0f;
         float a = u - 0.5f;
         float f_c = 1.0f + (f_b - 1.0f) * PERSP_CURVE * a * a;
         if (f_c < 0.02f) f_c = 0.02f;
@@ -690,9 +687,7 @@ static void fnaf_render_hud(fnaf_render *render, const fnaf_game *game) {
      * at x=1185 with baseline at y=29 (24x30 digits). */
     fnaf_render_draw_instance(render, FNAF_IMG_AM, 1198.0f, 31.0f, 0);
     {
-        int hour = fnaf_game_get_hour(game);
-        char hs[8];
-        fnaf_snprintf(hs, sizeof(hs), "%d", hour);
+        const char *hs = fnaf_timer_get_hour_string(fnaf_game_get_timer(game));
         float hw = measure_strip_text(g_strip_hudclock_g, g_strip_hudclock_w, g_strip_hudclock_h,
                                       14, 0, hs, 1.0f);
         draw_strip_text(render, g_strip_hudclock_g, g_strip_hudclock_w, g_strip_hudclock_h,

@@ -342,7 +342,7 @@ static void fnaf_render_perspective(fnaf_render *render) {
                 dst_row[x*4+2] = 0; dst_row[x*4+3] = 255;
                 continue;
             }
-            int sy = (int)(src_y_norm * 754.0f - 22.0f);
+            int sy = (int)(src_y_norm * 720.0f);
             if (sy < 0 || sy >= 720) {
                 dst_row[x*4+0] = 0; dst_row[x*4+1] = 0;
                 dst_row[x*4+2] = 0; dst_row[x*4+3] = 255;

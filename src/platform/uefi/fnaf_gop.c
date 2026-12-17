@@ -30,6 +30,11 @@
 
 #define FNAF_GOP_MAX_MODES 64
 
+/* Forward declaration. */
+static void fnaf_fill_bars(EFI_GRAPHICS_OUTPUT_BLT_PIXEL *target,
+                           uint32_t target_width, uint32_t target_height,
+                           uint32_t content_width, uint32_t content_height);
+
 typedef struct {
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mode;
@@ -243,6 +248,17 @@ EFI_STATUS fnaf_gop_init(void) {
     g_gop.bars_width = 0u;
     g_gop.bars_height = 0u;
 
+    /* Fill the whole screen black on startup so that any firmware-drawn
+     * objects (e.g. Secure Boot lock icon) do not show around the game
+     * view on non-1280x720 displays. */
+    fnaf_fill_bars((EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)g_gop.scaled,
+                   g_gop.width, g_gop.height,
+                   g_gop.width, g_gop.height);
+    g_gop.bars_width = g_gop.width;
+    g_gop.bars_height = g_gop.height;
+    gop->Blt(gop, (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)g_gop.scaled, EfiBltBufferToVideo, 0, 0, 0, 0,
+             g_gop.width, g_gop.height, 0);
+
     return EFI_SUCCESS;
 }
 
@@ -328,7 +344,9 @@ void fnaf_gop_present(const uint8_t *framebuffer, uint32_t width, uint32_t heigh
                  EfiBltBufferToVideo, 0, 0, offset_x, offset_y,
                  content_width, content_height, 0);
     } else {
-        /* General case: scale into scratch buffer, nearest neighbour. */
+        /* General case: scale into scratch buffer, nearest neighbour.
+         * Use g_gop.pitch (pixels per scan line) for source row stride,
+         * because on some firmware PixelsPerScanLine > HorizontalResolution. */
         EFI_GRAPHICS_OUTPUT_BLT_PIXEL *target = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)g_gop.scaled;
 
         /* Fill the bars only when the geometry changed. */
@@ -340,7 +358,7 @@ void fnaf_gop_present(const uint8_t *framebuffer, uint32_t width, uint32_t heigh
 
         for (uint32_t y = 0u; y < content_height; y++) {
             uint32_t sy = (y * g_gop.height) / content_height;
-            const uint8_t *src_row = framebuffer + (size_t)sy * width * 4u;
+            const uint8_t *src_row = framebuffer + (size_t)sy * g_gop.pitch * 4u;
             EFI_GRAPHICS_OUTPUT_BLT_PIXEL *dst_row = target +
                 ((size_t)(y + offset_y) * g_gop.width + offset_x);
             for (uint32_t x = 0u; x < content_width; x++) {

@@ -24,6 +24,7 @@ size_t fnaf_strlen(const char *s);
 int    fnaf_strcmp(const char *a, const char *b);
 char  *fnaf_strcpy(char *dst, const char *src);
 char  *fnaf_strncpy(char *dst, const char *src, size_t n);
+int    fnaf_atoi(const char *s);
 
 /* Formatted output into a caller-provided buffer. Returns the number of
  * characters written, excluding the terminating NUL, or -1 on overflow. */

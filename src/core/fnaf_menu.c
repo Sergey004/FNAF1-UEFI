@@ -5,6 +5,9 @@
  */
 #include "include/fnaf_menu.h"
 
+#include "../platform/platform.h"
+#include "include/fnaf_libc.h"
+
 #include <stddef.h>
 
 void fnaf_menu_init(fnaf_menu *menu) {
@@ -105,4 +108,110 @@ int32_t fnaf_menu_get_selected_night(const fnaf_menu *menu) {
 
 int fnaf_menu_last_start_was_new_game(const fnaf_menu *menu) {
     return menu->last_start_was_new_game;
+}
+
+/* Save progress to the boot device as an INI file (no extension).
+ * Format: one "key=value" line per field, UTF-8. */
+int fnaf_menu_save_progress(const fnaf_menu *menu) {
+    int handle;
+    char buffer[128];
+    int   written;
+
+    if (menu == NULL) {
+        return -1;
+    }
+
+    handle = fnaf_platform_file_open("\\EFI\\FNAF\\fnaf_save");
+    if (handle < 0) {
+        return -1;
+    }
+
+    written = fnaf_snprintf(buffer, sizeof(buffer),
+                            "last_completed_night=%d\nhas_save=%d\n",
+                            menu->last_completed_night, menu->has_save);
+    if (written > 0) {
+        fnaf_platform_file_write(handle, buffer, (size_t)written, 0);
+    }
+
+    fnaf_platform_file_close(handle);
+    return 0;
+}
+
+/* Load progress from the boot device. */
+int fnaf_menu_load_progress(fnaf_menu *menu) {
+    int     handle;
+    char    buffer[256];
+    int64_t read_bytes;
+    int32_t last_completed_night = 0;
+    int     has_save = 0;
+
+    if (menu == NULL) {
+        return -1;
+    }
+
+    handle = fnaf_platform_file_open("\\EFI\\FNAF\\fnaf_save");
+    if (handle < 0) {
+        return -1;
+    }
+
+    read_bytes = fnaf_platform_file_read(handle, buffer, sizeof(buffer) - 1u, 0);
+    fnaf_platform_file_close(handle);
+    if (read_bytes <= 0) {
+        return -1;
+    }
+    buffer[read_bytes] = '\0';
+
+    /* Parse INI lines: "key=value" one per line. */
+    {
+        char *p = buffer;
+
+        while (*p != '\0') {
+            /* Find end of line. */
+            char *line_end = p;
+            char *eq;
+
+            while ((*line_end != '\0') && (*line_end != '\n')) {
+                line_end++;
+            }
+            if (*line_end == '\n') {
+                *line_end = '\0';
+                line_end++;
+            }
+
+            /* Skip empty lines. */
+            if (p[0] == '\0') {
+                p = line_end;
+                continue;
+            }
+
+            eq = p;
+            while ((*eq != '\0') && (*eq != '=')) {
+                eq++;
+            }
+            if (*eq == '=') {
+                *eq = '\0';
+                eq++;
+
+                if (fnaf_strcmp(p, "last_completed_night") == 0) {
+                    last_completed_night = (int32_t)fnaf_atoi(eq);
+                } else if (fnaf_strcmp(p, "has_save") == 0) {
+                    has_save = fnaf_atoi(eq);
+                }
+            }
+
+            p = line_end;
+        }
+    }
+
+    menu->last_completed_night = last_completed_night;
+    menu->has_save = has_save;
+    menu->unlocked_night = last_completed_night + 1;
+    if (menu->unlocked_night > 7) {
+        menu->unlocked_night = 7;
+    }
+    if (menu->unlocked_night < 1) {
+        menu->unlocked_night = 1;
+    }
+
+    return 0;
 }

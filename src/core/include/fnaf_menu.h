@@ -54,6 +54,14 @@ int32_t fnaf_menu_get_selected_night(const fnaf_menu *menu);
 
 int fnaf_menu_last_start_was_new_game(const fnaf_menu *menu);
 
+/* Save the menu progress (unlocked night, last completed night, has_save)
+ * to the boot device. Returns 0 on success, -1 on failure. */
+int fnaf_menu_save_progress(const fnaf_menu *menu);
+
+/* Load the menu progress from the boot device. Returns 0 on success,
+ * -1 if no saved progress exists. */
+int fnaf_menu_load_progress(fnaf_menu *menu);
+
 #ifdef __cplusplus
 }
 #endif

@@ -128,6 +128,36 @@ char *fnaf_strncpy(char *dst, const char *src, size_t n) {
     return dst;
 }
 
+int fnaf_atoi(const char *s) {
+    int result = 0;
+    int sign = 1;
+
+    if (s == NULL) {
+        return 0;
+    }
+
+    /* Skip leading whitespace. */
+    while (*s == ' ' || *s == '\t') {
+        s++;
+    }
+
+    /* Handle optional sign. */
+    if (*s == '-') {
+        sign = -1;
+        s++;
+    } else if (*s == '+') {
+        s++;
+    }
+
+    /* Parse digits. */
+    while (*s >= '0' && *s <= '9') {
+        result = result * 10 + (*s - '0');
+        s++;
+    }
+
+    return result * sign;
+}
+
 /* ------------------------------------------------------------------ */
 /* Formatted output                                                    */
 /* ------------------------------------------------------------------ */

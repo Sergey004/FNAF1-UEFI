@@ -65,6 +65,8 @@ static void fnaf_shell_advance(fnaf_shell *shell, const fnaf_game *game) {
         if (fnaf_game_get_state(game) == FNAF_STATE_MENU) {
             shell->screen = FNAF_SHELL_MENU;
             shell->frame_counter = 0;
+            /* Save progress after completing a night. */
+            fnaf_menu_save_progress(&shell->menu);
         }
         break;
 
@@ -213,6 +215,9 @@ void fnaf_shell_run(fnaf_shell *shell, fnaf_game *game, fnaf_pak *pak) {
 
     fnaf_shell_register_sound_callbacks(game);
 
+    /* Load saved progress before showing the menu. */
+    fnaf_menu_load_progress(&shell->menu);
+
     render.target.width = FNAF_SCREEN_WIDTH;
     render.target.height = FNAF_SCREEN_HEIGHT;
     render.target.stride = FNAF_SCREEN_WIDTH * 4u;
@@ -315,6 +320,13 @@ void fnaf_shell_run(fnaf_shell *shell, fnaf_game *game, fnaf_pak *pak) {
                     (shell->screen == FNAF_SHELL_GAME_OVER)) {
                     shell->screen = FNAF_SHELL_MENU;
                     shell->frame_counter = 0;
+                }
+                break;
+
+            case FNAF_ACTION_BACK:
+                /* Back exits the game and returns to the UEFI shell. */
+                if (shell->screen == FNAF_SHELL_MENU) {
+                    return;
                 }
                 break;
 

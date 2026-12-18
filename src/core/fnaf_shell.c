@@ -18,6 +18,10 @@
 #include "include/fnaf_libc.h"
 #include "include/fnaf_menu.h"
 
+#include "../../audio/include/fnaf_sound.h"
+
+#include "../platform/uefi/fnaf_uefi.h"
+
 #include <stddef.h>
 
 /* How long each screen runs, in logic ticks at 60 Hz. */
@@ -76,10 +80,123 @@ static void fnaf_shell_advance(fnaf_shell *shell, const fnaf_game *game) {
     }
 }
 
+/* Play a sound by name from the pak (cached). */
+static void fnaf_shell_play_sound(fnaf_sound_cache *cache, fnaf_pak *pak,
+                                  fnaf_mixer *mixer, const char *name,
+                                  int channel, int looping) {
+    const fnaf_sound *sound = fnaf_sound_load(cache, pak, name);
+    if (sound != NULL) {
+        fnaf_sound_play(mixer, sound, channel, looping);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Game sound callbacks                                                 */
+/* ------------------------------------------------------------------ */
+
+/* The sound callback context. */
+typedef struct {
+    fnaf_sound_cache *cache;
+    fnaf_pak         *pak;
+    fnaf_mixer       *mixer;
+} fnaf_shell_sound_ctx;
+
+static fnaf_shell_sound_ctx g_sound_ctx;
+
+static void fnaf_shell_sound_jumpscare(fnaf_animatronic_id animatronic, void *user) {
+    (void)animatronic;
+    (void)user;
+    const char *name = NULL;
+
+    /* Pick the jumpscare sound for this animatronic. */
+    switch (animatronic) {
+    case FNAF_ANIM_FREDDY:  name = "XSCREAM";  break;
+    case FNAF_ANIM_BONNIE:  name = "XSCREAM";  break;
+    case FNAF_ANIM_CHICA:   name = "XSCREAM";  break;
+    case FNAF_ANIM_FOXY:    name = "XSCREAM";  break;
+    default:                name = "XSCREAM";  break;
+    }
+    if (name != NULL) {
+        fnaf_shell_play_sound(g_sound_ctx.cache, g_sound_ctx.pak,
+                              g_sound_ctx.mixer, name, -1, 0);
+    }
+}
+
+static void fnaf_shell_sound_power_out(void *user) {
+    (void)user;
+    fnaf_shell_play_sound(g_sound_ctx.cache, g_sound_ctx.pak,
+                          g_sound_ctx.mixer, "POWERDOWN", -1, 0);
+}
+
+static void fnaf_shell_sound_music_box_start(void *user) {
+    (void)user;
+    fnaf_shell_play_sound(g_sound_ctx.cache, g_sound_ctx.pak,
+                          g_sound_ctx.mixer, "MUSICBOX", -1, 1);
+}
+
+static void fnaf_shell_sound_music_box_stop(void *user) {
+    (void)user;
+    fnaf_sound_stop_channel(g_sound_ctx.mixer, -1);
+}
+
+static void fnaf_shell_sound_steps(void *user) {
+    (void)user;
+    fnaf_shell_play_sound(g_sound_ctx.cache, g_sound_ctx.pak,
+                          g_sound_ctx.mixer, "STEPS", -1, 0);
+}
+
+static void fnaf_shell_sound_night_complete(int32_t night, void *user) {
+    (void)night;
+    (void)user;
+    fnaf_shell_play_sound(g_sound_ctx.cache, g_sound_ctx.pak,
+                          g_sound_ctx.mixer, "6AM", -1, 0);
+}
+
+static void fnaf_shell_sound_game_over(void *user) {
+    (void)user;
+    fnaf_shell_play_sound(g_sound_ctx.cache, g_sound_ctx.pak,
+                          g_sound_ctx.mixer, "GAMEOVER", -1, 0);
+}
+
+static void fnaf_shell_sound_camera_change(fnaf_camera_id camera, int reason, void *user) {
+    (void)camera;
+    (void)reason;
+    (void)user;
+    fnaf_shell_play_sound(g_sound_ctx.cache, g_sound_ctx.pak,
+                          g_sound_ctx.mixer, "CAMERA_UP", -1, 0);
+}
+
+static void fnaf_shell_sound_door_bang(float power_drained, void *user) {
+    (void)power_drained;
+    (void)user;
+    fnaf_shell_play_sound(g_sound_ctx.cache, g_sound_ctx.pak,
+                          g_sound_ctx.mixer, "KNOCK", -1, 0);
+}
+
+/* Register the sound callbacks with the game. */
+static void fnaf_shell_register_sound_callbacks(fnaf_game *game) {
+    fnaf_game_callbacks cb;
+
+    fnaf_memset(&cb, 0, sizeof(cb));
+    cb.on_jumpscare = fnaf_shell_sound_jumpscare;
+    cb.on_power_out = fnaf_shell_sound_power_out;
+    cb.on_music_box_start = fnaf_shell_sound_music_box_start;
+    cb.on_music_box_stop = fnaf_shell_sound_music_box_stop;
+    cb.on_power_out_steps = fnaf_shell_sound_steps;
+    cb.on_night_complete = fnaf_shell_sound_night_complete;
+    cb.on_game_over = fnaf_shell_sound_game_over;
+    cb.on_camera_change = fnaf_shell_sound_camera_change;
+    cb.on_foxy_door_bang = fnaf_shell_sound_door_bang;
+    cb.user = &g_sound_ctx;
+
+    fnaf_game_set_callbacks(game, &cb);
+}
+
 void fnaf_shell_run(fnaf_shell *shell, fnaf_game *game, fnaf_pak *pak) {
     fnaf_texture_cache textures;
     fnaf_render render;
     fnaf_input_state input;
+    fnaf_sound_cache sound_cache;
     uint64_t previous_us = fnaf_platform_time_us();
     uint64_t accumulator_us = 0u;
     uint32_t frame_counter = 0u;
@@ -88,6 +205,13 @@ void fnaf_shell_run(fnaf_shell *shell, fnaf_game *game, fnaf_pak *pak) {
     fnaf_textures_init(&textures, pak);
     fnaf_render_init(&render, &textures);
     fnaf_input_map_reset(&input);
+    fnaf_sound_cache_init(&sound_cache);
+
+    g_sound_ctx.cache = &sound_cache;
+    g_sound_ctx.pak = pak;
+    g_sound_ctx.mixer = &g_mixer;
+
+    fnaf_shell_register_sound_callbacks(game);
 
     render.target.width = FNAF_SCREEN_WIDTH;
     render.target.height = FNAF_SCREEN_HEIGHT;
